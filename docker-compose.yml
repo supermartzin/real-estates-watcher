@@ -1,0 +1,11 @@
+services:
+  watcher:
+    build: .
+    image: real-estates-watcher:latest
+    container_name: real-estates-watcher
+    restart: unless-stopped
+    volumes:
+      - ./RealEstatesWatcher.UI.Console/config.ini:/app/config.ini:ro
+      - ./cookies.json:/app/scraper/cookies.json:ro
+      # Optional: enable [file] output in config.ini (e.g. main_path=/app/output/all.txt)
+      # - ./output:/app/output
