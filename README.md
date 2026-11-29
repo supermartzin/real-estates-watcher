@@ -73,13 +73,42 @@ Perform following steps and commands either from the [**root folder**](https://g
 
 ### 🐋 Using Docker (recommended)
 
-There is a `Dockerfile` in the [**root**](https://github.com/supermartzin/real-estates-watcher) of the repository that you can use to automatic build and setup Docker image and run the app in containerized environment.
-Prepare **config.ini** from the [template](RealEstatesWatcher.UI.Console/config.template.ini), build the image, and mount your configuration into the container. Replace `/absolute/path/to/config.ini` with the absolute path to your file:
+There is a `Dockerfile` and a [`docker-compose.yml`](docker-compose.yml) in the [**root**](https://github.com/supermartzin/real-estates-watcher) of the repository to build and run the application in a containerized environment.
 
-    docker build -t real-estates-watcher:latest .
-    docker run -itd --mount type=bind,source=/absolute/path/to/config.ini,target=/app/config.ini,readonly real-estates-watcher:latest
+Before running the container:
+- Prepare **RealEstatesWatcher.UI.Console/config.ini** from the [template](RealEstatesWatcher.UI.Console/config.template.ini). Under `[nodejs]`, leave `path_to_node_executable=` empty (so the container uses `/usr/local/bin/node`), and set `path_to_script=./scraper/index.js` and `path_to_cookies_file=./scraper/cookies.json`.
+- If you watch a portal that requires cookies (such as *Sreality.cz*), prepare a valid JSON **cookies.json** file based on [Tools/scraper/cookies.json](Tools/scraper/cookies.json).
 
-Runtime configs are excluded from the Docker build context by `.dockerignore`, so the mount is required. If you enable file output, set its paths to a writable directory or mounted volume.
+Runtime configs and `cookies.json` are excluded from the Docker build context by `.dockerignore`, so they must be mounted at runtime.
+
+#### With Docker Compose
+
+Place `cookies.json` in the repository root (`./cookies.json`), then build and start the container:
+
+```sh
+docker compose up -d --build
+```
+
+Useful commands:
+- View logs: `docker compose logs -f`
+- Apply `config.ini` or `cookies.json` changes without rebuilding: `docker compose restart`
+- Stop and remove the container: `docker compose down`
+
+If you enable `[file]` output in `config.ini`, uncomment the `./output:/app/output` volume in [`docker-compose.yml`](docker-compose.yml) and set `main_path` / `new_posts_path` under `/app/output/`.
+
+#### With `docker build` and `docker run`
+
+Build the image and mount your configuration and cookies into the container (replace `/absolute/path/to/...` with the absolute paths on your host):
+
+```sh
+docker build -t real-estates-watcher:latest .
+docker run -d \
+  --mount type=bind,source=/absolute/path/to/config.ini,target=/app/config.ini,readonly \
+  --mount type=bind,source=/absolute/path/to/cookies.json,target=/app/scraper/cookies.json,readonly \
+  real-estates-watcher:latest
+```
+
+If you enable file output, set its paths to a writable directory or mounted volume.
 
 ## 📝 Configuration
 
