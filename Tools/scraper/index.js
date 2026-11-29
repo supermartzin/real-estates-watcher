@@ -26,7 +26,7 @@ function parseCookies(pathToCookiesFile) {
         browser = await puppeteer.launch({
             ignoreDefaultArgs: ['--disable-extensions'],
             args: ['--disable-features=NetworkServiceSandbox'],
-            headless: false
+            headless: true
         });
 
         const page = await browser.newPage();
