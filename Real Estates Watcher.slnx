@@ -34,6 +34,9 @@
     <File Path="global.json" />
     <File Path="README.md" />
   </Folder>
+  <Folder Name="/Storage/">
+    <Project Path="Storage/RealEstatesWatcher.AdPostsStorage.Contracts/RealEstatesWatcher.AdPostsStorage.Contracts.csproj" />
+  </Folder>
   <Folder Name="/Tools/">
     <File Path="Tools/post-email-template.html" />
     <Project Path="Tools/RealEstatesWatcher.Tools.Attributes/RealEstatesWatcher.Tools.Attributes.csproj" Id="1d161496-31e0-47f9-996f-25a19b303554" />
