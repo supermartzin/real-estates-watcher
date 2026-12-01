@@ -5,18 +5,21 @@ using Timer = System.Timers.Timer;
 using RealEstatesWatcher.AdPostsFilters.Contracts;
 using RealEstatesWatcher.AdPostsHandlers.Contracts;
 using RealEstatesWatcher.AdsPortals.Contracts;
+using RealEstatesWatcher.AdPostsStorage.Contracts;
 using RealEstatesWatcher.Models;
 
 namespace RealEstatesWatcher.Core;
 
 public class RealEstatesWatchEngine(WatchEngineSettings settings,
-                                    ILogger<RealEstatesWatchEngine>? logger = null)
+                                    ILogger<RealEstatesWatchEngine>? logger = null,
+                                    IRealEstateAdPostsStore? adPostsStore = null)
 {
     private readonly ISet<IRealEstateAdsPortal> _adsPortals = new HashSet<IRealEstateAdsPortal>();
     private readonly ISet<IRealEstateAdPostsHandler> _handlers = new HashSet<IRealEstateAdPostsHandler>();
     private readonly ISet<IRealEstateAdPostsFilter> _filters = new HashSet<IRealEstateAdPostsFilter>();
     private readonly ISet<RealEstateAdPost> _posts = new HashSet<RealEstateAdPost>();
     private readonly WatchEngineSettings _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+    private readonly IRealEstateAdPostsStore? _adPostsStore = adPostsStore;
 
     private Timer? _timer;
 
@@ -83,6 +86,26 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
         if (_settings.CheckIntervalMinutes >= int.MaxValue)
             throw new RealEstatesWatchEngineException("Invalid check interval value: too big number.");
 
+        var isWarmStart = false;
+        if (_adPostsStore is not null)
+        {
+            try
+            {
+                var loadedPosts = await _adPostsStore.LoadAllAsync().ConfigureAwait(false);
+                foreach (var post in loadedPosts)
+                {
+                    _posts.Add(post);
+                }
+
+                isWarmStart = loadedPosts.Count > 0;
+                logger?.LogDebug("Loaded {LoadedPostsCount} persisted Ad post(s) from store (warm start: {IsWarmStart}).", loadedPosts.Count, isWarmStart);
+            }
+            catch (RealEstateAdPostsStoreException reapsEx)
+            {
+                throw new RealEstatesWatchEngineException($"Error loading persisted Ad posts: {reapsEx.Message}", reapsEx);
+            }
+        }
+
         if (_settings.StartCheckAtSpecificTime is not null && !_settings.PerformCheckOnStartup)
         {
             // just start timer with initial delay to the next specific time without performing initial check
@@ -126,25 +149,47 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
                 logger?.LogDebug("Filtered {Count} post(s) from all downloaded posts.", posts.Count);
             }
 
-            // add to collection of processed posts
-            foreach (var post in posts)
+            if (isWarmStart)
             {
-                _posts.Add(post);
-            }
+                var newPosts = posts.Where(_posts.Add).ToList();
 
-            if (posts.Count > 0)
-            {
-                // notify handlers
-                foreach (var handler in _handlers)
+                await NotifyNewPostsAsync(newPosts).ConfigureAwait(false);
+
+                if (_adPostsStore is not null && newPosts.Count > 0)
                 {
-                    if (!handler.IsEnabled)
-                        continue;
-
-                    await handler.HandleInitialRealEstateAdPostsAsync(posts).ConfigureAwait(false);
+                    await _adPostsStore.SaveNewPostsAsync(newPosts).ConfigureAwait(false);
                 }
 
-                logger?.LogDebug("Handlers notified about initial posts.");
-            }            
+                logger?.LogDebug("Warm start completed - found {NewPostsCount} unseen Ad post(s).", newPosts.Count);
+            }
+            else
+            {
+                // add to collection of processed posts
+                foreach (var post in posts)
+                {
+                    _posts.Add(post);
+                }
+
+                if (posts.Count > 0)
+                {
+                    // notify handlers
+                    foreach (var handler in _handlers)
+                    {
+                        if (!handler.IsEnabled)
+                            continue;
+
+                        await handler.HandleInitialRealEstateAdPostsAsync(posts).ConfigureAwait(false);
+                    }
+
+                    logger?.LogDebug("Handlers notified about initial posts.");
+
+                    if (_adPostsStore is not null)
+                    {
+                        var postsToSave = posts as IReadOnlyCollection<RealEstateAdPost> ?? posts.ToList();
+                        await _adPostsStore.SaveNewPostsAsync(postsToSave).ConfigureAwait(false);
+                    }
+                }
+            }
         }
         catch (RealEstateAdsPortalException reapEx)
         {
@@ -153,6 +198,10 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
         catch (RealEstateAdPostsHandlerException reaphEx)
         {
             throw new RealEstatesWatchEngineException($"Error notifying Ad post handlers: {reaphEx.Message}", reaphEx);
+        }
+        catch (RealEstateAdPostsStoreException reapsEx)
+        {
+            throw new RealEstatesWatchEngineException($"Error saving Ad posts to store: {reapsEx.Message}", reapsEx);
         }
 
         StartTimer(CalculateIntervalForNextCheckTime(out var nextCheckTime));
@@ -252,14 +301,18 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
             var newPosts = allPosts.Where(_posts.Add).ToList();
 
             // notify
-            switch (newPosts.Count)
+            await NotifyNewPostsAsync(newPosts).ConfigureAwait(false);
+
+            if (_adPostsStore is not null && newPosts.Count > 0)
             {
-                case 1:
-                    await NotifyHandlers(newPosts[0]).ConfigureAwait(false);
-                    break;
-                case > 1:
-                    await NotifyHandlers(newPosts).ConfigureAwait(false);
-                    break;
+                try
+                {
+                    await _adPostsStore.SaveNewPostsAsync(newPosts).ConfigureAwait(false);
+                }
+                catch (RealEstateAdPostsStoreException reapsEx)
+                {
+                    logger?.LogError(reapsEx, "Error saving new Ad posts to store: {ExceptionMessage}", reapsEx.Message);
+                }
             }
 
             logger?.LogInformation("Periodic check finished - found {Count} new ads.", newPosts.Count);
@@ -272,6 +325,13 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
             logger?.LogDebug("Next periodic check is scheduled at {NextCheckTime}.", nextCheckTime);
         }
     }
+
+    private Task NotifyNewPostsAsync(IList<RealEstateAdPost> newPosts) => newPosts.Count switch
+    {
+        1 => NotifyHandlers(newPosts[0]),
+        > 1 => NotifyHandlers(newPosts),
+        _ => Task.CompletedTask
+    };
 
     private async Task NotifyHandlers(RealEstateAdPost adPost)
     {

@@ -1,6 +1,10 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using Microsoft.Extensions.Logging;
 using RealEstatesWatcher.AdPostsFilters.Contracts;
 using RealEstatesWatcher.AdPostsHandlers.Contracts;
 using RealEstatesWatcher.AdsPortals.Contracts;
+using RealEstatesWatcher.AdPostsStorage.Contracts;
 using RealEstatesWatcher.Core;
 using RealEstatesWatcher.Models;
 
@@ -289,12 +293,258 @@ public class RealEstatesWatchEngineTests
         await engine.StopAsync();
     }
 
-    private static RealEstatesWatchEngine CreateEngine(WatchEngineSettings? settings = null) => new(
+    [Fact]
+    public async Task Start_ColdStartWithEmptyStore_NotifiesInitialHandlersAndPersistsPosts()
+    {
+        var keep1 = TestData.CreatePost("keep-1");
+        var keep2 = TestData.CreatePost("keep-2");
+        var drop = TestData.CreatePost("drop");
+        var store = new StubAdPostsStore();
+        var handler = new RecordingHandler();
+        var engine = CreateEngine(adPostsStore: store);
+        engine.RegisterAdsPortal(new StubPortal("Portal", [keep1, keep2, drop]));
+        engine.RegisterAdPostsFilter(new DelegateFilter(posts => posts.Where(post => post.WebUrl.AbsolutePath.Contains("keep", StringComparison.Ordinal))));
+        engine.RegisterAdPostsHandler(handler);
+
+        await engine.StartAsync();
+        try
+        {
+            var initialBatch = Assert.Single(handler.InitialBatches);
+            Assert.Equal([keep1, keep2], initialBatch);
+            Assert.Empty(handler.NewPosts);
+            Assert.Empty(handler.NewBatches);
+
+            var savedBatch = Assert.Single(store.SavedBatches);
+            Assert.Equal([keep1, keep2], savedBatch);
+        }
+        finally
+        {
+            if (engine.IsRunning)
+                await engine.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Start_WarmStartWithSeededStore_SkipsInitialNotificationAndNotifiesOnlyUnseenDowntimeAds()
+    {
+        var post1 = TestData.CreatePost("1");
+        var post2 = TestData.CreatePost("2");
+        var post3 = TestData.CreatePost("3");
+        var store = new StubAdPostsStore { InitialPosts = [post1] };
+        var handler = new RecordingHandler();
+        var engine = CreateEngine(adPostsStore: store);
+        engine.RegisterAdsPortal(new StubPortal("Portal", [post1, post2, post3]));
+        engine.RegisterAdPostsHandler(handler);
+
+        await engine.StartAsync();
+        try
+        {
+            Assert.Empty(handler.InitialBatches);
+            Assert.Empty(handler.NewPosts);
+            var newBatch = Assert.Single(handler.NewBatches);
+            Assert.Equal([post2, post3], newBatch);
+
+            var savedBatch = Assert.Single(store.SavedBatches);
+            Assert.Equal([post2, post3], savedBatch);
+        }
+        finally
+        {
+            if (engine.IsRunning)
+                await engine.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Start_WarmStartWithSingleDowntimeAd_CallsSinglePostHandlerAndPersists()
+    {
+        var post1 = TestData.CreatePost("1");
+        var post2 = TestData.CreatePost("2");
+        var store = new StubAdPostsStore { InitialPosts = [post1] };
+        var handler = new RecordingHandler();
+        var engine = CreateEngine(adPostsStore: store);
+        engine.RegisterAdsPortal(new StubPortal("Portal", [post1, post2]));
+        engine.RegisterAdPostsHandler(handler);
+
+        await engine.StartAsync();
+        try
+        {
+            Assert.Empty(handler.InitialBatches);
+            Assert.Empty(handler.NewBatches);
+            var delivered = Assert.Single(handler.NewPosts);
+            Assert.Equal(post2, delivered);
+
+            var savedBatch = Assert.Single(store.SavedBatches);
+            Assert.Equal([post2], savedBatch);
+        }
+        finally
+        {
+            if (engine.IsRunning)
+                await engine.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Start_WarmStartWithDelayedCheck_SeedsPostsBeforeFirstPeriodicTick()
+    {
+        var post1 = TestData.CreatePost("1");
+        var post2 = TestData.CreatePost("2");
+        var store = new StubAdPostsStore { InitialPosts = [post1] };
+        var tickNotifiedTcs = new TaskCompletionSource<RealEstateAdPost>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new RecordingHandler
+        {
+            OnNewPost = post => tickNotifiedTcs.TrySetResult(post)
+        };
+        var portal = new StubPortal("Portal", [post1, post2]);
+        var engine = CreateEngine(
+            new WatchEngineSettings
+            {
+                CheckIntervalMinutes = 1,
+                PerformCheckOnStartup = false,
+                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(2))
+            },
+            adPostsStore: store);
+        engine.RegisterAdsPortal(portal);
+        engine.RegisterAdPostsHandler(handler);
+
+        await engine.StartAsync();
+        try
+        {
+            Assert.Equal(0, portal.CallCount);
+            var delivered = await tickNotifiedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(post2, delivered);
+            Assert.Empty(handler.InitialBatches);
+            Assert.Empty(handler.NewBatches);
+            Assert.Equal([post2], handler.NewPosts);
+        }
+        finally
+        {
+            if (engine.IsRunning)
+                await engine.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Start_ThrowsWatchEngineException_WhenStoreLoadOrSaveFails()
+    {
+        var loadFailingStore = new StubAdPostsStore { ThrowOnLoad = true };
+        var loadEngine = CreateEngine(adPostsStore: loadFailingStore);
+        loadEngine.RegisterAdsPortal(new StubPortal("Portal", [TestData.CreatePost("1")]));
+        loadEngine.RegisterAdPostsHandler(new RecordingHandler());
+
+        var loadException = await Assert.ThrowsAsync<RealEstatesWatchEngineException>(() => loadEngine.StartAsync());
+        Assert.Same(loadFailingStore.LoadException, loadException.InnerException);
+        Assert.False(loadEngine.IsRunning);
+
+        var saveFailingStore = new StubAdPostsStore { ThrowOnSave = true };
+        var saveEngine = CreateEngine(adPostsStore: saveFailingStore);
+        saveEngine.RegisterAdsPortal(new StubPortal("Portal", [TestData.CreatePost("1")]));
+        saveEngine.RegisterAdPostsHandler(new RecordingHandler());
+
+        var saveException = await Assert.ThrowsAsync<RealEstatesWatchEngineException>(() => saveEngine.StartAsync());
+        Assert.Same(saveFailingStore.SaveException, saveException.InnerException);
+        Assert.False(saveEngine.IsRunning);
+    }
+
+    [Fact]
+    public async Task Timer_OnElapsed_LogsAndContinues_WhenStoreSaveFails()
+    {
+        var post1 = TestData.CreatePost("1");
+        var post2 = TestData.CreatePost("2");
+        var post3 = TestData.CreatePost("3");
+
+        var store = new StubAdPostsStore
+        {
+            InitialPosts = [post1],
+            ThrowOnSave = true
+        };
+
+        var tick1NotifiedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tick1ScheduledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tick2NotifiedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tick2SavedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var logger = new RecordingLogger
+        {
+            OnLog = (_, message) =>
+            {
+                if (message.Contains("Next periodic check is scheduled", StringComparison.Ordinal))
+                    tick1ScheduledTcs.TrySetResult();
+            }
+        };
+
+        var handler = new RecordingHandler
+        {
+            OnNewPost = post =>
+            {
+                if (post == post2)
+                    tick1NotifiedTcs.TrySetResult();
+                else if (post == post3)
+                    tick2NotifiedTcs.TrySetResult();
+            }
+        };
+
+        var portal = new StubPortal("Portal", [])
+        {
+            PostsProvider = callCount => callCount == 1 ? [post1, post2] : [post1, post2, post3]
+        };
+
+        var engine = CreateEngine(
+            new WatchEngineSettings
+            {
+                CheckIntervalMinutes = 1,
+                PerformCheckOnStartup = false,
+                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(2))
+            },
+            logger,
+            store);
+        engine.RegisterAdsPortal(portal);
+        engine.RegisterAdPostsHandler(handler);
+
+        await engine.StartAsync();
+        try
+        {
+            await tick1NotifiedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await tick1ScheduledTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.True(engine.IsRunning);
+            Assert.Contains(handler.NewPosts, post => post == post2);
+            Assert.Contains(logger.Entries, entry =>
+                entry.Level == LogLevel.Error &&
+                ReferenceEquals(entry.Exception, store.SaveException));
+
+            store.ThrowOnSave = false;
+            store.OnSave = _ => tick2SavedTcs.TrySetResult();
+
+            var timerField = typeof(RealEstatesWatchEngine).GetField("_timer", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var timer = Assert.IsType<System.Timers.Timer>(timerField.GetValue(engine));
+            timer.Interval = 50;
+
+            await tick2NotifiedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await tick2SavedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal([post2, post3], handler.NewPosts);
+            var savedBatch = Assert.Single(store.SavedBatches);
+            Assert.Equal([post3], savedBatch);
+        }
+        finally
+        {
+            if (engine.IsRunning)
+                await engine.StopAsync();
+        }
+    }
+
+    private static RealEstatesWatchEngine CreateEngine(
+        WatchEngineSettings? settings = null,
+        ILogger<RealEstatesWatchEngine>? logger = null,
+        IRealEstateAdPostsStore? adPostsStore = null) => new(
         settings ?? new WatchEngineSettings
         {
             CheckIntervalMinutes = 1,
             PerformCheckOnStartup = true
-        });
+        },
+        logger,
+        adPostsStore);
 
     private sealed class StubPortal(string name, IList<RealEstateAdPost> posts) : IRealEstateAdsPortal
     {
@@ -302,13 +552,14 @@ public class RealEstatesWatchEngineTests
         public string WatchedUrl => "https://example.test";
         public int CallCount { get; private set; }
         public Exception? Exception { get; init; }
+        public Func<int, IList<RealEstateAdPost>>? PostsProvider { get; init; }
 
         public Task<IList<RealEstateAdPost>> GetLatestRealEstateAdsAsync()
         {
             CallCount++;
             return Exception is not null
                 ? Task.FromException<IList<RealEstateAdPost>>(Exception)
-                : Task.FromResult(posts);
+                : Task.FromResult(PostsProvider?.Invoke(CallCount) ?? posts);
         }
     }
 
@@ -316,10 +567,25 @@ public class RealEstatesWatchEngineTests
     {
         public bool IsEnabled { get; init; } = true;
         public List<IList<RealEstateAdPost>> InitialBatches { get; } = [];
+        public List<RealEstateAdPost> NewPosts { get; } = [];
+        public List<IList<RealEstateAdPost>> NewBatches { get; } = [];
         public Exception? InitialException { get; init; }
+        public Action<RealEstateAdPost>? OnNewPost { get; init; }
+        public Action<IList<RealEstateAdPost>>? OnNewBatch { get; init; }
 
-        public Task HandleNewRealEstateAdPostAsync(RealEstateAdPost adPost, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task HandleNewRealEstatesAdPostsAsync(IList<RealEstateAdPost> adPosts, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task HandleNewRealEstateAdPostAsync(RealEstateAdPost adPost, CancellationToken cancellationToken = default)
+        {
+            NewPosts.Add(adPost);
+            OnNewPost?.Invoke(adPost);
+            return Task.CompletedTask;
+        }
+
+        public Task HandleNewRealEstatesAdPostsAsync(IList<RealEstateAdPost> adPosts, CancellationToken cancellationToken = default)
+        {
+            NewBatches.Add(adPosts);
+            OnNewBatch?.Invoke(adPosts);
+            return Task.CompletedTask;
+        }
 
         public Task HandleInitialRealEstateAdPostsAsync(IList<RealEstateAdPost> adPosts, CancellationToken cancellationToken = default)
         {
@@ -328,6 +594,56 @@ public class RealEstatesWatchEngineTests
 
             InitialBatches.Add(adPosts);
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class StubAdPostsStore : IRealEstateAdPostsStore
+    {
+        public IReadOnlyCollection<RealEstateAdPost> InitialPosts { get; init; } = [];
+        public bool ThrowOnLoad { get; set; }
+        public bool ThrowOnSave { get; set; }
+        public RealEstateAdPostsStoreException LoadException { get; } = new("load failed");
+        public RealEstateAdPostsStoreException SaveException { get; } = new("save failed");
+        public List<IReadOnlyCollection<RealEstateAdPost>> SavedBatches { get; } = [];
+        public Action<IReadOnlyCollection<RealEstateAdPost>>? OnSave { get; set; }
+
+        public Task<IReadOnlyCollection<RealEstateAdPost>> LoadAllAsync(CancellationToken cancellationToken = default)
+        {
+            return ThrowOnLoad
+                ? Task.FromException<IReadOnlyCollection<RealEstateAdPost>>(LoadException)
+                : Task.FromResult(InitialPosts);
+        }
+
+        public Task SaveNewPostsAsync(IReadOnlyCollection<RealEstateAdPost> adPosts, CancellationToken cancellationToken = default)
+        {
+            if (ThrowOnSave)
+                return Task.FromException(SaveException);
+
+            var snapshot = adPosts.ToList();
+            SavedBatches.Add(snapshot);
+            OnSave?.Invoke(snapshot);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingLogger : ILogger<RealEstatesWatchEngine>
+    {
+        public ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();
+        public Action<LogLevel, string>? OnLog { get; init; }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var message = formatter(state, exception);
+            Entries.Enqueue((logLevel, message, exception));
+            OnLog?.Invoke(logLevel, message);
         }
     }
 
