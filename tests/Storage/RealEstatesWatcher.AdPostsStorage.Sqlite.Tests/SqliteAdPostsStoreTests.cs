@@ -1,0 +1,186 @@
+using RealEstatesWatcher.AdPostsStorage.Contracts;
+using RealEstatesWatcher.AdPostsStorage.Sqlite;
+using RealEstatesWatcher.Models;
+
+namespace RealEstatesWatcher.Tests;
+
+public sealed class SqliteAdPostsStoreTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), $"real-estates-watcher-sqlite-store-tests-{Guid.NewGuid():N}");
+
+    public SqliteAdPostsStoreTests() => Directory.CreateDirectory(_directory);
+
+    [Fact]
+    public async Task LoadAllAsync_CreatesSchemaAndReturnsEmpty_WhenDatabaseIsNew()
+    {
+        var dbPath = Path.Combine(_directory, "new.db");
+        var store = CreateStore(dbPath);
+
+        var loaded = await store.LoadAllAsync();
+
+        Assert.Empty(loaded);
+        Assert.True(File.Exists(dbPath));
+    }
+
+    [Fact]
+    public async Task SaveNewPostsAsync_AndLoadAllAsync_RoundTripsAllFieldsIncludingNullablesAndExactDecimals()
+    {
+        var dbPath = Path.Combine(_directory, "roundtrip.db");
+        var store = CreateStore(dbPath);
+        var publishTime = new DateTime(2026, 11, 1, 10, 30, 0, DateTimeKind.Utc);
+        var postWithNulls = new RealEstateAdPost
+        {
+            AdsPortalName = "Test Portal",
+            Title = "Spacious 3+kk flat",
+            Text = "Full description with details",
+            Price = 1234567.89m,
+            Address = "Brno-stred",
+            WebUrl = new Uri("https://example.test/ads/roundtrip?utm=1"),
+            Currency = Currency.EUR,
+            Layout = Layout.ThreePlusKk,
+            FloorArea = null,
+            AdditionalFees = null,
+            PriceComment = "By agreement",
+            ImageUrl = null,
+            PublishTime = publishTime
+        };
+        var zeroPricePost = new RealEstateAdPost
+        {
+            AdsPortalName = "Another Portal",
+            Title = "Zero price listing",
+            Text = "Listing without price",
+            Price = 0m,
+            Address = "Prague 5",
+            WebUrl = new Uri("https://example.test/ads/zero"),
+            Currency = Currency.Other,
+            Layout = Layout.NotSpecified,
+            FloorArea = 54.75m,
+            AdditionalFees = 2450.50m,
+            PriceComment = null,
+            ImageUrl = new Uri("https://images.example.test/zero.jpg"),
+            PublishTime = null
+        };
+
+        await store.SaveNewPostsAsync([postWithNulls, zeroPricePost]);
+        var loaded = await store.LoadAllAsync();
+
+        Assert.Equal(2, loaded.Count);
+        var items = loaded.ToDictionary(p => p.WebUrl.AbsoluteUri);
+
+        var first = items[postWithNulls.WebUrl.AbsoluteUri];
+        Assert.Equal(postWithNulls.AdsPortalName, first.AdsPortalName);
+        Assert.Equal(postWithNulls.Title, first.Title);
+        Assert.Equal(postWithNulls.Text, first.Text);
+        Assert.Equal(1234567.89m, first.Price);
+        Assert.Equal(Currency.EUR, first.Currency);
+        Assert.Equal(Layout.ThreePlusKk, first.Layout);
+        Assert.Null(first.FloorArea);
+        Assert.Null(first.AdditionalFees);
+        Assert.Equal("By agreement", first.PriceComment);
+        Assert.Equal(postWithNulls.Address, first.Address);
+        Assert.Equal(postWithNulls.WebUrl, first.WebUrl);
+        Assert.Null(first.ImageUrl);
+        Assert.Equal(publishTime, first.PublishTime);
+        Assert.Equal(DateTimeKind.Utc, first.PublishTime?.Kind);
+
+        var second = items[zeroPricePost.WebUrl.AbsoluteUri];
+        Assert.Equal(0m, second.Price);
+        Assert.Equal(54.75m, second.FloorArea);
+        Assert.Equal(2450.50m, second.AdditionalFees);
+        Assert.Null(second.PriceComment);
+        Assert.Equal(zeroPricePost.ImageUrl, second.ImageUrl);
+        Assert.Null(second.PublishTime);
+        Assert.Equal(Currency.Other, second.Currency);
+        Assert.Equal(Layout.NotSpecified, second.Layout);
+    }
+
+    [Fact]
+    public async Task SaveNewPostsAsync_IgnoresDuplicateCanonicalUrls()
+    {
+        var dbPath = Path.Combine(_directory, "dedup.db");
+        var store = CreateStore(dbPath);
+        var original = new RealEstateAdPost
+        {
+            AdsPortalName = "Test portal",
+            Title = "Original title",
+            Text = "Original text",
+            Price = 2_500_000m,
+            Address = "Prague 1",
+            WebUrl = new Uri("https://example.test/ads/1?ref=1"),
+            Currency = Currency.CZK,
+            Layout = Layout.TwoPlusKk
+        };
+        var duplicate = new RealEstateAdPost
+        {
+            AdsPortalName = "Test portal",
+            Title = "Duplicate title",
+            Text = "Duplicate text",
+            Price = 2_900_000m,
+            Address = "Prague 1",
+            WebUrl = new Uri("https://example.test/ads/1?ref=2"),
+            Currency = Currency.CZK,
+            Layout = Layout.TwoPlusKk
+        };
+        var second = new RealEstateAdPost
+        {
+            AdsPortalName = "Test portal",
+            Title = "Second listing",
+            Text = "Second text",
+            Price = 3_100_000m,
+            Address = "Prague 2",
+            WebUrl = new Uri("https://example.test/ads/2"),
+            Currency = Currency.CZK,
+            Layout = Layout.ThreePlusOne
+        };
+
+        await store.SaveNewPostsAsync([original]);
+        await store.SaveNewPostsAsync([duplicate, second]);
+        var loaded = await store.LoadAllAsync();
+
+        Assert.Equal(2, loaded.Count);
+        var byCanonical = loaded.ToDictionary(p => p.WebUrl.GetLeftPart(UriPartial.Path));
+        var kept = byCanonical["https://example.test/ads/1"];
+        Assert.Equal("Original title", kept.Title);
+        Assert.Equal(2_500_000m, kept.Price);
+        Assert.Equal(new Uri("https://example.test/ads/1?ref=1"), kept.WebUrl);
+        Assert.True(byCanonical.ContainsKey("https://example.test/ads/2"));
+    }
+
+    [Fact]
+    public async Task SaveNewPostsAsync_CreatesMissingParentDirectory_AndDisposesLocksForDeletion()
+    {
+        var nestedRoot = Path.Combine(_directory, "nested-root");
+        var dbPath = Path.Combine(nestedRoot, "sub", "dir", "posts.db");
+        var store = CreateStore(dbPath);
+
+        await store.SaveNewPostsAsync([TestData.CreatePost("nested")]);
+        var loaded = await store.LoadAllAsync();
+
+        Assert.Single(loaded);
+        Assert.True(File.Exists(dbPath));
+
+        Directory.Delete(nestedRoot, recursive: true);
+        Assert.False(Directory.Exists(nestedRoot));
+    }
+
+    [Fact]
+    public async Task LoadAllAsync_ThrowsStoreException_WhenDatabaseFileIsCorrupted()
+    {
+        var dbPath = Path.Combine(_directory, "corrupted.db");
+        await File.WriteAllBytesAsync(dbPath, "not a valid sqlite database file!"u8.ToArray());
+        var store = CreateStore(dbPath);
+
+        await Assert.ThrowsAsync<RealEstateAdPostsStoreException>(() => store.LoadAllAsync());
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_directory))
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+    }
+
+    private static SqliteAdPostsStore CreateStore(string dbPath) =>
+        new(new SqliteAdPostsStoreSettings { DatabasePath = dbPath });
+}
