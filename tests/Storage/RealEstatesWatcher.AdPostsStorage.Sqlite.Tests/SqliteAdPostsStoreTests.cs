@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using RealEstatesWatcher.AdPostsStorage.Contracts;
 using RealEstatesWatcher.AdPostsStorage.Sqlite;
 using RealEstatesWatcher.Models;
@@ -168,6 +169,63 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
     {
         var dbPath = Path.Combine(_directory, "corrupted.db");
         await File.WriteAllBytesAsync(dbPath, "not a valid sqlite database file!"u8.ToArray());
+        var store = CreateStore(dbPath);
+
+        await Assert.ThrowsAsync<RealEstateAdPostsStoreException>(() => store.LoadAllAsync());
+    }
+
+    [Theory]
+    [InlineData("NULL", "'valid-portal'", "'1000'", "1", "'https://example.test/ads/1'")]
+    [InlineData("'not-a-valid-uri'", "'valid-portal'", "'1000'", "1", "'https://example.test/ads/2'")]
+    [InlineData("'https://example.test/ads/3'", "'valid-portal'", "'not-a-decimal'", "1", "'https://example.test/ads/3'")]
+    [InlineData("'https://example.test/ads/4'", "'valid-portal'", "'1000'", "NULL", "'https://example.test/ads/4'")]
+    public async Task LoadAllAsync_ThrowsStoreException_WhenAdPostsRowIsCorrupted(
+        string webUrlSql,
+        string portalSql,
+        string priceSql,
+        string currencySql,
+        string canonicalUrlSql)
+    {
+        var dbPath = Path.Combine(_directory, $"corrupted-row-{Guid.NewGuid():N}.db");
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Pooling = false
+        }.ToString();
+
+        await using (var connection = new SqliteConnection(connectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"""
+                CREATE TABLE ad_posts (
+                    canonical_url TEXT PRIMARY KEY,
+                    ads_portal_name TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    price TEXT NOT NULL,
+                    currency INTEGER NULL,
+                    layout INTEGER NOT NULL,
+                    floor_area TEXT NULL,
+                    additional_fees TEXT NULL,
+                    price_comment TEXT NULL,
+                    address TEXT NOT NULL,
+                    web_url TEXT NULL,
+                    image_url TEXT NULL,
+                    publish_time_utc TEXT NULL,
+                    first_seen_at_utc TEXT NOT NULL
+                );
+                INSERT INTO ad_posts (
+                    canonical_url, ads_portal_name, title, text, price, currency, layout,
+                    address, web_url, first_seen_at_utc
+                ) VALUES (
+                    {canonicalUrlSql}, {portalSql}, 'Title', 'Text', {priceSql}, {currencySql}, 1,
+                    'Prague', {webUrlSql}, '2026-11-01T00:00:00.0000000Z'
+                );
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
         var store = CreateStore(dbPath);
 
         await Assert.ThrowsAsync<RealEstateAdPostsStoreException>(() => store.LoadAllAsync());

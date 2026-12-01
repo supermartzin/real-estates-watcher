@@ -148,11 +148,7 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
         {
             throw;
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is SqliteException or IOException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new RealEstateAdPostsStoreException($"Failed to load ad posts from SQLite database '{_databasePath}'.", ex);
         }
@@ -237,11 +233,7 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
         {
             throw;
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is SqliteException or IOException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new RealEstateAdPostsStoreException($"Failed to save ad posts to SQLite database '{_databasePath}'.", ex);
         }
@@ -274,24 +266,24 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
 
     private static RealEstateAdPost ReadPost(SqliteDataReader reader)
     {
-        var webUrlString = reader.GetString(10);
-        if (!Uri.TryCreate(webUrlString, UriKind.Absolute, out var webUrl))
-        {
-            throw new RealEstateAdPostsStoreException($"Stored ad post entry has an invalid web_url '{webUrlString}'.");
-        }
-
-        Uri? imageUrl = null;
-        if (!reader.IsDBNull(11))
-        {
-            var imageUrlString = reader.GetString(11);
-            if (!Uri.TryCreate(imageUrlString, UriKind.Absolute, out imageUrl))
-            {
-                throw new RealEstateAdPostsStoreException($"Stored ad post entry has an invalid image_url '{imageUrlString}'.");
-            }
-        }
-
         try
         {
+            var webUrlString = reader.GetString(10);
+            if (!Uri.TryCreate(webUrlString, UriKind.Absolute, out var webUrl))
+            {
+                throw new RealEstateAdPostsStoreException($"Stored ad post entry has an invalid web_url '{webUrlString}'.");
+            }
+
+            Uri? imageUrl = null;
+            if (!reader.IsDBNull(11))
+            {
+                var imageUrlString = reader.GetString(11);
+                if (!Uri.TryCreate(imageUrlString, UriKind.Absolute, out imageUrl))
+                {
+                    throw new RealEstateAdPostsStoreException($"Stored ad post entry has an invalid image_url '{imageUrlString}'.");
+                }
+            }
+
             return new RealEstateAdPost
             {
                 AdsPortalName = reader.GetString(0),
@@ -309,9 +301,9 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
                 PublishTime = reader.IsDBNull(12) ? null : ParseDateTime(reader.GetString(12))
             };
         }
-        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentOutOfRangeException)
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentOutOfRangeException or InvalidCastException or InvalidOperationException)
         {
-            throw new RealEstateAdPostsStoreException("Stored ad post entry contains malformed numeric or timestamp data.", ex);
+            throw new RealEstateAdPostsStoreException("Stored ad post entry contains malformed data.", ex);
         }
     }
 

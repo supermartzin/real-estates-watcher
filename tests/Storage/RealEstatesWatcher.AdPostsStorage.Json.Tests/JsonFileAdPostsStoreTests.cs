@@ -155,6 +155,45 @@ public sealed class JsonFileAdPostsStoreTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task SaveNewPostsAsync_ThrowsArgumentNullException_WhenBatchContainsNullElement()
+    {
+        var path = Path.Combine(_directory, "null-element.json");
+        var store = CreateStore(path);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => store.SaveNewPostsAsync([null!]));
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task SaveNewPostsAsync_SerializesAbsoluteUri_AndRoundTripsPercentEncodedUrls()
+    {
+        var path = Path.Combine(_directory, "encoded-urls.json");
+        var store = CreateStore(path);
+        var post = new RealEstateAdPost
+        {
+            AdsPortalName = "Test portal",
+            Title = "Encoded URL listing",
+            Text = "Listing text",
+            Price = 1_500_000m,
+            Address = "Prague",
+            WebUrl = new Uri("https://example.test/ads/byt%203%2Bkk?q=a%20b"),
+            ImageUrl = new Uri("https://images.example.test/img%201.jpg"),
+            Currency = Currency.CZK,
+            Layout = Layout.ThreePlusKk
+        };
+
+        await store.SaveNewPostsAsync([post]);
+        var json = await File.ReadAllTextAsync(path);
+        var loaded = await store.LoadAllAsync();
+
+        Assert.Contains(post.WebUrl.AbsoluteUri, json, StringComparison.Ordinal);
+        Assert.Contains(post.ImageUrl.AbsoluteUri, json, StringComparison.Ordinal);
+        var roundTripped = Assert.Single(loaded);
+        Assert.Equal(post.WebUrl, roundTripped.WebUrl);
+        Assert.Equal(post.ImageUrl, roundTripped.ImageUrl);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))

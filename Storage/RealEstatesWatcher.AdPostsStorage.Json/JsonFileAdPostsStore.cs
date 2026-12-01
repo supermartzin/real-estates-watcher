@@ -80,6 +80,11 @@ public sealed class JsonFileAdPostsStore : IRealEstateAdPostsStore
             return;
         }
 
+        foreach (var post in adPosts)
+        {
+            ArgumentNullException.ThrowIfNull(post);
+        }
+
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         string? tempPath = null;
         try
@@ -105,8 +110,6 @@ public sealed class JsonFileAdPostsStore : IRealEstateAdPostsStore
             var addedAny = false;
             foreach (var post in adPosts)
             {
-                ArgumentNullException.ThrowIfNull(post);
-
                 var canonicalUrl = GetCanonicalUrl(post.WebUrl);
                 if (!seenCanonicalUrls.Add(canonicalUrl))
                 {
@@ -195,13 +198,13 @@ public sealed class JsonFileAdPostsStore : IRealEstateAdPostsStore
         Text = post.Text,
         Price = post.Price,
         Address = post.Address,
-        WebUrl = post.WebUrl.ToString(),
+        WebUrl = post.WebUrl.AbsoluteUri,
         Currency = post.Currency,
         Layout = post.Layout,
         FloorArea = post.FloorArea,
         AdditionalFees = post.AdditionalFees,
         PriceComment = post.PriceComment,
-        ImageUrl = post.ImageUrl?.ToString(),
+        ImageUrl = post.ImageUrl?.AbsoluteUri,
         PublishTime = post.PublishTime
     };
 
