@@ -86,19 +86,13 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
         if (_settings.CheckIntervalMinutes >= int.MaxValue)
             throw new RealEstatesWatchEngineException("Invalid check interval value: too big number.");
 
-        var isWarmStart = false;
+        IReadOnlyCollection<RealEstateAdPost> loadedPosts = [];
         if (_adPostsStore is not null)
         {
             try
             {
-                var loadedPosts = await _adPostsStore.LoadAllAsync().ConfigureAwait(false);
-                foreach (var post in loadedPosts)
-                {
-                    _posts.Add(post);
-                }
-
-                isWarmStart = loadedPosts.Count > 0;
-                logger?.LogDebug("Loaded {LoadedPostsCount} persisted Ad post(s) from store (warm start: {IsWarmStart}).", loadedPosts.Count, isWarmStart);
+                loadedPosts = await _adPostsStore.LoadAllAsync().ConfigureAwait(false);
+                logger?.LogDebug("Loaded {LoadedPostsCount} persisted Ad post(s) from store (warm start: {IsWarmStart}).", loadedPosts.Count, loadedPosts.Count > 0);
             }
             catch (RealEstateAdPostsStoreException reapsEx)
             {
@@ -106,8 +100,15 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
             }
         }
 
+        var isWarmStart = loadedPosts.Count > 0;
+
         if (_settings.StartCheckAtSpecificTime is not null && !_settings.PerformCheckOnStartup)
         {
+            foreach (var post in loadedPosts)
+            {
+                _posts.Add(post);
+            }
+
             // just start timer with initial delay to the next specific time without performing initial check
             var checkInterval = CalculateIntervalForNextCheckTime(out var nextCheck);
 
@@ -151,7 +152,9 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
             if (isWarmStart)
             {
-                var newPosts = posts.Where(_posts.Add).ToList();
+                var knownPosts = new HashSet<RealEstateAdPost>(_posts);
+                knownPosts.UnionWith(loadedPosts);
+                var newPosts = posts.Where(knownPosts.Add).ToList();
 
                 await NotifyNewPostsAsync(newPosts).ConfigureAwait(false);
 
@@ -160,16 +163,20 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
                     await _adPostsStore.SaveNewPostsAsync(newPosts).ConfigureAwait(false);
                 }
 
-                logger?.LogDebug("Warm start completed - found {NewPostsCount} unseen Ad post(s).", newPosts.Count);
-            }
-            else
-            {
-                // add to collection of processed posts
-                foreach (var post in posts)
+                foreach (var post in loadedPosts)
                 {
                     _posts.Add(post);
                 }
 
+                foreach (var post in newPosts)
+                {
+                    _posts.Add(post);
+                }
+
+                logger?.LogDebug("Warm start completed - found {NewPostsCount} unseen Ad post(s).", newPosts.Count);
+            }
+            else
+            {
                 if (posts.Count > 0)
                 {
                     // notify handlers
@@ -188,6 +195,12 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
                         var postsToSave = posts as IReadOnlyCollection<RealEstateAdPost> ?? posts.ToList();
                         await _adPostsStore.SaveNewPostsAsync(postsToSave).ConfigureAwait(false);
                     }
+                }
+
+                // add to collection of processed posts only after notification and persistence succeed
+                foreach (var post in posts)
+                {
+                    _posts.Add(post);
                 }
             }
         }

@@ -400,7 +400,7 @@ public class RealEstatesWatchEngineTests
             {
                 CheckIntervalMinutes = 1,
                 PerformCheckOnStartup = false,
-                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(2))
+                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(3))
             },
             adPostsStore: store);
         engine.RegisterAdsPortal(portal);
@@ -444,6 +444,48 @@ public class RealEstatesWatchEngineTests
         var saveException = await Assert.ThrowsAsync<RealEstatesWatchEngineException>(() => saveEngine.StartAsync());
         Assert.Same(saveFailingStore.SaveException, saveException.InnerException);
         Assert.False(saveEngine.IsRunning);
+    }
+
+    [Fact]
+    public async Task Start_WarmStartRetryAfterStoreSaveFailure_NotifiesAndPersistsUnseenAds()
+    {
+        var post1 = TestData.CreatePost("1");
+        var post2 = TestData.CreatePost("2");
+        var store = new StubAdPostsStore
+        {
+            InitialPosts = [post1],
+            ThrowOnSave = true
+        };
+        var handler = new RecordingHandler();
+        var engine = CreateEngine(adPostsStore: store);
+        engine.RegisterAdsPortal(new StubPortal("Portal", [post1, post2]));
+        engine.RegisterAdPostsHandler(handler);
+
+        var firstAttemptException = await Assert.ThrowsAsync<RealEstatesWatchEngineException>(() => engine.StartAsync());
+        Assert.Same(store.SaveException, firstAttemptException.InnerException);
+        Assert.False(engine.IsRunning);
+        Assert.Empty(store.SavedBatches);
+        Assert.Equal([post2], handler.NewPosts);
+
+        handler.NewPosts.Clear();
+        store.ThrowOnSave = false;
+
+        await engine.StartAsync();
+        try
+        {
+            Assert.True(engine.IsRunning);
+            Assert.Empty(handler.InitialBatches);
+            Assert.Empty(handler.NewBatches);
+            Assert.Equal([post2], handler.NewPosts);
+
+            var savedBatch = Assert.Single(store.SavedBatches);
+            Assert.Equal([post2], savedBatch);
+        }
+        finally
+        {
+            if (engine.IsRunning)
+                await engine.StopAsync();
+        }
     }
 
     [Fact]
@@ -494,7 +536,7 @@ public class RealEstatesWatchEngineTests
             {
                 CheckIntervalMinutes = 1,
                 PerformCheckOnStartup = false,
-                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(2))
+                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(3))
             },
             logger,
             store);
