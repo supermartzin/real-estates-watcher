@@ -29,6 +29,9 @@ COPY "Portals/RealEstatesWatcher.AdsPortals.SrealityCz/RealEstatesWatcher.AdsPor
 COPY "Portals/RealEstatesWatcher.AdsPortals.BezrealitkyCz/RealEstatesWatcher.AdsPortals.BezrealitkyCz.csproj" "Portals/RealEstatesWatcher.AdsPortals.BezrealitkyCz/"
 COPY "RealEstatesWatcher.Core/RealEstatesWatcher.Core.csproj" "RealEstatesWatcher.Core/"
 COPY "Scrapers/RealEstatesWatcher.Scrapers/RealEstatesWatcher.Scrapers.csproj" "Scrapers/RealEstatesWatcher.Scrapers/"
+COPY "Storage/RealEstatesWatcher.AdPostsStorage.Contracts/RealEstatesWatcher.AdPostsStorage.Contracts.csproj" "Storage/RealEstatesWatcher.AdPostsStorage.Contracts/"
+COPY "Storage/RealEstatesWatcher.AdPostsStorage.Json/RealEstatesWatcher.AdPostsStorage.Json.csproj" "Storage/RealEstatesWatcher.AdPostsStorage.Json/"
+COPY "Storage/RealEstatesWatcher.AdPostsStorage.Sqlite/RealEstatesWatcher.AdPostsStorage.Sqlite.csproj" "Storage/RealEstatesWatcher.AdPostsStorage.Sqlite/"
 COPY "Tools/RealEstatesWatcher.Tools.Attributes/RealEstatesWatcher.Tools.Attributes.csproj" "Tools/RealEstatesWatcher.Tools.Attributes/"
 RUN dotnet restore "./RealEstatesWatcher.UI.Console/RealEstatesWatcher.UI.Console.csproj"
 COPY . .

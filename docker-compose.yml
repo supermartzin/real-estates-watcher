@@ -9,3 +9,5 @@ services:
       - ./cookies.json:/app/scraper/cookies.json:ro
       # Optional: enable [file] output in config.ini (e.g. main_path=/app/output/all.txt)
       # - ./output:/app/output
+      # Optional: persist seen ads across container restarts when [storage] is enabled (e.g. path=/app/data/ad-posts.db)
+      # - ./data:/app/data

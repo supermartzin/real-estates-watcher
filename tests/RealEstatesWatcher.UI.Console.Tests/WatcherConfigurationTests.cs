@@ -2,9 +2,13 @@
 
 using RealEstatesWatcher.AdPostsFilters.BasicFilter;
 using RealEstatesWatcher.AdPostsHandlers.File;
+using RealEstatesWatcher.AdPostsStorage.Json;
+using RealEstatesWatcher.AdPostsStorage.Sqlite;
+using RealEstatesWatcher.Core;
 using RealEstatesWatcher.Models;
 using RealEstatesWatcher.Scrapers;
 using RealEstatesWatcher.UI.Console;
+using RealEstatesWatcher.UI.Console.Settings;
 
 namespace RealEstatesWatcher.Tests;
 
@@ -206,6 +210,87 @@ public sealed class WatcherConfigurationTests : IDisposable
         Assert.Equal(PrintFormat.PlainText, settings.FileHandler.PrintFormat);
         Assert.Equal(["https://reality.idnes.cz/s/prodej/byty/"], settings.PortalUrls);
         Assert.Null(settings.WebScraper);
+        Assert.False(settings.Storage.Enabled);
+    }
+
+    [Fact]
+    public void Load_MapsStorageSettingsForJsonAndSqlite()
+    {
+        var sqliteSettings = Load("""
+            [storage]
+            enabled=true
+            provider=sqlite
+            path=data/ads.db
+            """);
+
+        Assert.True(sqliteSettings.Storage.Enabled);
+        Assert.Equal(StorageProvider.Sqlite, sqliteSettings.Storage.Provider);
+        Assert.Equal("sqlite", sqliteSettings.Storage.RawProvider);
+        Assert.Equal("data/ads.db", sqliteSettings.Storage.Path);
+        Assert.IsType<SqliteAdPostsStore>(ConsoleRunner.CreateAdPostsStore(sqliteSettings.Storage));
+
+        var jsonSettings = Load("""
+            [storage]
+            enabled=true
+            provider=Json
+            path=data/ads.json
+            """);
+
+        Assert.True(jsonSettings.Storage.Enabled);
+        Assert.Equal(StorageProvider.Json, jsonSettings.Storage.Provider);
+        Assert.Equal("Json", jsonSettings.Storage.RawProvider);
+        Assert.Equal("data/ads.json", jsonSettings.Storage.Path);
+        Assert.IsType<JsonFileAdPostsStore>(ConsoleRunner.CreateAdPostsStore(jsonSettings.Storage));
+    }
+
+    [Fact]
+    public void Load_DefaultsStorageToDisabled_WhenSectionIsOmitted()
+    {
+        var settings = Load("""
+            [general]
+            check_interval_minutes=10
+            """);
+
+        Assert.False(settings.Storage.Enabled);
+        Assert.Null(settings.Storage.Provider);
+        Assert.Null(settings.Storage.RawProvider);
+        Assert.Null(settings.Storage.Path);
+        Assert.Null(ConsoleRunner.CreateAdPostsStore(settings.Storage));
+    }
+
+    [Fact]
+    public void CreateAdPostsStore_RejectsInvalidProviderOrMissingPath_WhenStorageEnabled()
+    {
+        Assert.Throws<RealEstatesWatchEngineException>(() => ConsoleRunner.CreateAdPostsStore(new StorageSettings
+        {
+            Enabled = true,
+            RawProvider = "invalid",
+            Path = "ads.db"
+        }));
+
+        Assert.Throws<RealEstatesWatchEngineException>(() => ConsoleRunner.CreateAdPostsStore(new StorageSettings
+        {
+            Enabled = true,
+            Provider = null,
+            RawProvider = null,
+            Path = "ads.db"
+        }));
+
+        Assert.Throws<RealEstatesWatchEngineException>(() => ConsoleRunner.CreateAdPostsStore(new StorageSettings
+        {
+            Enabled = true,
+            Provider = StorageProvider.Json,
+            RawProvider = "json",
+            Path = null
+        }));
+
+        Assert.Throws<RealEstatesWatchEngineException>(() => ConsoleRunner.CreateAdPostsStore(new StorageSettings
+        {
+            Enabled = true,
+            Provider = StorageProvider.Sqlite,
+            RawProvider = "sqlite",
+            Path = "   "
+        }));
     }
 
     [Fact]

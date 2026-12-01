@@ -18,6 +18,7 @@ public sealed class WatcherConfiguration
     public LocalFileAdPostsHandlerSettings FileHandler { get; }
     public BasicParametersAdPostsFilterSettings? BasicFilter { get; }
     public LocalNodejsConsoleWebScraperSettings? WebScraper { get; }
+    public StorageSettings Storage { get; }
     public IReadOnlyList<string> PortalUrls { get; }
 
     public WatcherConfiguration(IConfiguration configuration)
@@ -34,6 +35,8 @@ public sealed class WatcherConfiguration
 
         var scraperSection = configuration.GetSection(Attributes.GetSettingsSectionKey<LocalNodejsConsoleWebScraperSettings>());
         WebScraper = scraperSection.Exists() ? LoadWebScraperSettings(scraperSection) : null;
+
+        Storage = LoadStorageSettings(configuration.GetSection(Attributes.GetSettingsSectionKey<StorageSettings>()));
 
         PortalUrls = configuration.GetSection("portals").GetChildren()
             .Select(entry => entry.Value?.Trim())
@@ -130,4 +133,21 @@ public sealed class WatcherConfiguration
         PageScrapingTimeoutSeconds = configuration.GetValue<int>(Attributes.GetSettingsKey<LocalNodejsConsoleWebScraperSettings>(nameof(LocalNodejsConsoleWebScraperSettings.PageScrapingTimeoutSeconds))),
         PathToCookiesFile = configuration.GetValue<string?>(Attributes.GetSettingsKey<LocalNodejsConsoleWebScraperSettings>(nameof(LocalNodejsConsoleWebScraperSettings.PathToCookiesFile)))
     };
+
+    private static StorageSettings LoadStorageSettings(IConfiguration configuration)
+    {
+        var rawProvider = configuration.GetValue<string?>(Attributes.GetSettingsKey<StorageSettings>(nameof(StorageSettings.Provider)));
+        StorageProvider? provider = Enum.TryParse<StorageProvider>(rawProvider?.Trim(), ignoreCase: true, out var parsed)
+            && Enum.IsDefined(parsed)
+            ? parsed
+            : null;
+
+        return new StorageSettings
+        {
+            Enabled = configuration.GetValue<bool>(Attributes.GetSettingsKey<StorageSettings>(nameof(StorageSettings.Enabled))),
+            Provider = provider,
+            RawProvider = rawProvider,
+            Path = configuration.GetValue<string?>(Attributes.GetSettingsKey<StorageSettings>(nameof(StorageSettings.Path)))
+        };
+    }
 }

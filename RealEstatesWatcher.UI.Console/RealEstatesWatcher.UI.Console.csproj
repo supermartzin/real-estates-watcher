@@ -56,7 +56,14 @@
     <ProjectReference Include="..\Portals\RealEstatesWatcher.AdsPortals.BezrealitkyCz\RealEstatesWatcher.AdsPortals.BezrealitkyCz.csproj" />
     <ProjectReference Include="..\RealEstatesWatcher.Core\RealEstatesWatcher.Core.csproj" />
     <ProjectReference Include="..\Scrapers\RealEstatesWatcher.Scrapers\RealEstatesWatcher.Scrapers.csproj" />
+    <ProjectReference Include="..\Storage\RealEstatesWatcher.AdPostsStorage.Contracts\RealEstatesWatcher.AdPostsStorage.Contracts.csproj" />
+    <ProjectReference Include="..\Storage\RealEstatesWatcher.AdPostsStorage.Json\RealEstatesWatcher.AdPostsStorage.Json.csproj" />
+    <ProjectReference Include="..\Storage\RealEstatesWatcher.AdPostsStorage.Sqlite\RealEstatesWatcher.AdPostsStorage.Sqlite.csproj" />
     <ProjectReference Include="..\Tools\RealEstatesWatcher.Tools.Attributes\RealEstatesWatcher.Tools.Attributes.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="RealEstatesWatcher.UI.Console.Tests" />
   </ItemGroup>
 
   <ItemGroup>
