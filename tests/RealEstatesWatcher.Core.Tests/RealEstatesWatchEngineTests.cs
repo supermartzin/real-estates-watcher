@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Reflection;
 using Microsoft.Extensions.Logging;
 using RealEstatesWatcher.AdPostsFilters.Contracts;
 using RealEstatesWatcher.AdPostsHandlers.Contracts;
@@ -12,6 +11,8 @@ namespace RealEstatesWatcher.Tests;
 
 public class RealEstatesWatchEngineTests
 {
+    private const string NextCheckScheduledLogPrefix = "Next periodic check is scheduled";
+
     [Fact]
     public void Constructor_RejectsNullSettings() =>
         Assert.Throws<ArgumentNullException>(() => new RealEstatesWatchEngine(null!));
@@ -396,7 +397,7 @@ public class RealEstatesWatchEngineTests
         {
             OnLog = (_, message) =>
             {
-                if (!message.Contains("Next periodic check is scheduled", StringComparison.Ordinal))
+                if (!message.Contains(NextCheckScheduledLogPrefix, StringComparison.Ordinal))
                     return;
 
                 if (Interlocked.Increment(ref completedTicks) == 1)
@@ -616,7 +617,7 @@ public class RealEstatesWatchEngineTests
         {
             OnLog = (_, message) =>
             {
-                if (message.Contains("Next periodic check is scheduled", StringComparison.Ordinal))
+                if (message.Contains(NextCheckScheduledLogPrefix, StringComparison.Ordinal))
                     tickScheduledTcs.TrySetResult();
             }
         };
@@ -721,7 +722,7 @@ public class RealEstatesWatchEngineTests
         {
             OnLog = (_, message) =>
             {
-                if (!message.Contains("Next periodic check is scheduled", StringComparison.Ordinal))
+                if (!message.Contains(NextCheckScheduledLogPrefix, StringComparison.Ordinal))
                     return;
 
                 if (Interlocked.Increment(ref completedTicks) == 1)
@@ -791,7 +792,7 @@ public class RealEstatesWatchEngineTests
         {
             OnLog = (_, message) =>
             {
-                if (!message.Contains("Next periodic check is scheduled", StringComparison.Ordinal))
+                if (!message.Contains(NextCheckScheduledLogPrefix, StringComparison.Ordinal))
                     return;
 
                 if (Interlocked.Increment(ref completedTicks) == 1)
@@ -847,12 +848,7 @@ public class RealEstatesWatchEngineTests
         }
     }
 
-    private static void AdvancePeriodicCheck(RealEstatesWatchEngine engine)
-    {
-        var timerField = typeof(RealEstatesWatchEngine).GetField("_timer", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var timer = Assert.IsType<System.Timers.Timer>(timerField.GetValue(engine));
-        timer.Interval = 50;
-    }
+    private static void AdvancePeriodicCheck(RealEstatesWatchEngine engine) => engine.AdvanceTimerForTests();
 
     private static RealEstatesWatchEngine CreateEngine(
         WatchEngineSettings? settings = null,

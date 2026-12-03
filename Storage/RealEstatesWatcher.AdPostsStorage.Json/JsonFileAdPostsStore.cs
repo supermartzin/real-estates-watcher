@@ -88,78 +88,25 @@ public sealed class JsonFileAdPostsStore : IRealEstateAdPostsStore
         ArgumentNullException.ThrowIfNull(adPosts);
 
         if (adPosts.Count == 0)
-        {
             return;
-        }
 
         foreach (var post in adPosts)
-        {
             ArgumentNullException.ThrowIfNull(post);
-        }
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        string? tempPath = null;
         try
         {
             if (Directory.Exists(_filePath))
-            {
                 throw new RealEstateAdPostsStoreException($"JSON store path '{_filePath}' points to a directory.");
-            }
 
             var envelope = File.Exists(_filePath)
                 ? await ReadEnvelopeAsync(cancellationToken).ConfigureAwait(false)
                 : new StoredAdPostsEnvelope { Version = CurrentVersion, Posts = [] };
 
-            var seenCanonicalUrls = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var existing in envelope.Posts!)
-            {
-                if (!string.IsNullOrWhiteSpace(existing.CanonicalUrl))
-                {
-                    seenCanonicalUrls.Add(existing.CanonicalUrl);
-                }
-                else if (Uri.TryCreate(existing.WebUrl, UriKind.Absolute, out var existingUri))
-                {
-                    seenCanonicalUrls.Add(GetCanonicalUrl(existingUri));
-                }
-            }
-
-            var nowUtc = DateTime.UtcNow;
-            var addedAny = false;
-            foreach (var post in adPosts)
-            {
-                var canonicalUrl = GetCanonicalUrl(post.WebUrl);
-                if (!seenCanonicalUrls.Add(canonicalUrl))
-                {
-                    continue;
-                }
-
-                envelope.Posts.Add(ToDto(post, canonicalUrl, nowUtc));
-                addedAny = true;
-            }
-
-            if (!addedAny)
-            {
+            if (!AppendUnseenPosts(envelope.Posts!, adPosts))
                 return;
-            }
 
-            var directory = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            tempPath = Path.Combine(
-                string.IsNullOrEmpty(directory) ? Path.GetTempPath() : directory,
-                $".{Path.GetFileName(_filePath)}.{Guid.NewGuid():N}.tmp");
-
-            await using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 4096, useAsync: true))
-            {
-                await JsonSerializer.SerializeAsync(stream, envelope, SerializerOptions, cancellationToken).ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            File.Move(tempPath, _filePath, overwrite: true);
-            tempPath = null;
+            await WriteEnvelopeAtomicallyAsync(envelope, cancellationToken).ConfigureAwait(false);
         }
         catch (RealEstateAdPostsStoreException)
         {
@@ -171,22 +118,83 @@ public sealed class JsonFileAdPostsStore : IRealEstateAdPostsStore
         }
         finally
         {
-            if (tempPath is not null)
+            _gate.Release();
+        }
+    }
+
+    private static HashSet<string> CollectSeenCanonicalUrls(IEnumerable<StoredAdPostDto> existingPosts)
+    {
+        var seenCanonicalUrls = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var existing in existingPosts)
+        {
+            if (!string.IsNullOrWhiteSpace(existing.CanonicalUrl))
             {
-                try
-                {
-                    if (File.Exists(tempPath))
-                    {
-                        File.Delete(tempPath);
-                    }
-                }
-                catch
-                {
-                    // Best-effort cleanup of temp file.
-                }
+                seenCanonicalUrls.Add(existing.CanonicalUrl);
+            }
+            else if (Uri.TryCreate(existing.WebUrl, UriKind.Absolute, out var existingUri))
+            {
+                seenCanonicalUrls.Add(GetCanonicalUrl(existingUri));
+            }
+        }
+
+        return seenCanonicalUrls;
+    }
+
+    private static bool AppendUnseenPosts(List<StoredAdPostDto> storedPosts, IReadOnlyCollection<RealEstateAdPost> adPosts)
+    {
+        var seenCanonicalUrls = CollectSeenCanonicalUrls(storedPosts);
+        var nowUtc = DateTime.UtcNow;
+        var addedAny = false;
+
+        foreach (var post in adPosts)
+        {
+            var canonicalUrl = GetCanonicalUrl(post.WebUrl);
+            if (!seenCanonicalUrls.Add(canonicalUrl))
+                continue;
+
+            storedPosts.Add(ToDto(post, canonicalUrl, nowUtc));
+            addedAny = true;
+        }
+
+        return addedAny;
+    }
+
+    private async Task WriteEnvelopeAtomicallyAsync(StoredAdPostsEnvelope envelope, CancellationToken cancellationToken)
+    {
+        var directory = Path.GetDirectoryName(_filePath);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+
+        var tempPath = Path.Combine(
+            string.IsNullOrEmpty(directory) ? Path.GetTempPath() : directory,
+            $".{Path.GetFileName(_filePath)}.{Guid.NewGuid():N}.tmp");
+
+        try
+        {
+            await using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 4096, useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(stream, envelope, SerializerOptions, cancellationToken).ConfigureAwait(false);
+                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            _gate.Release();
+            File.Move(tempPath, _filePath, overwrite: true);
+        }
+        finally
+        {
+            TryDeleteTempFile(tempPath);
+        }
+    }
+
+    private static void TryDeleteTempFile(string tempPath)
+    {
+        try
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+        catch
+        {
+            // Best-effort cleanup of temp file.
         }
     }
 
@@ -250,12 +258,9 @@ public sealed class JsonFileAdPostsStore : IRealEstateAdPostsStore
         }
 
         Uri? imageUrl = null;
-        if (!string.IsNullOrWhiteSpace(dto.ImageUrl))
+        if (!string.IsNullOrWhiteSpace(dto.ImageUrl) && !Uri.TryCreate(dto.ImageUrl, UriKind.Absolute, out imageUrl))
         {
-            if (!Uri.TryCreate(dto.ImageUrl, UriKind.Absolute, out imageUrl))
-            {
-                throw new RealEstateAdPostsStoreException($"Stored ad post entry has an invalid ImageUrl '{dto.ImageUrl}'.");
-            }
+            throw new RealEstateAdPostsStoreException($"Stored ad post entry has an invalid ImageUrl '{dto.ImageUrl}'.");
         }
 
         return new RealEstateAdPost

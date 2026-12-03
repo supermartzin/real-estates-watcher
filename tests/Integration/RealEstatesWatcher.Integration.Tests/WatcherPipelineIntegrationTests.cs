@@ -133,11 +133,12 @@ public sealed class WatcherPipelineIntegrationTests : IDisposable
             """;
 
         var numberFormat = new NumberFormatInfo { NumberDecimalDigits = 0, NumberGroupSeparator = " " };
+        var portalUrl = new UriBuilder(Uri.UriSchemeHttps, "www.sreality.cz") { Path = "hledani" }.Uri.AbsoluteUri;
 
         var firstEngine = new RealEstatesWatchEngine(
             new WatchEngineSettings { PerformCheckOnStartup = true, CheckIntervalMinutes = 1 },
             adPostsStore: createStore());
-        firstEngine.RegisterAdsPortal(new SrealityCzAdsPortal("https://www.sreality.cz/hledani", new StubWebScraper(initialHtml)));
+        firstEngine.RegisterAdsPortal(new SrealityCzAdsPortal(portalUrl, new StubWebScraper(initialHtml)));
         firstEngine.RegisterAdPostsHandler(new LocalFileAdPostsHandler(
             new LocalFileAdPostsHandlerSettings { Enabled = true, MainFilePath = outputPath, PrintFormat = printFormat },
             numberFormat));
@@ -148,7 +149,7 @@ public sealed class WatcherPipelineIntegrationTests : IDisposable
         var secondEngine = new RealEstatesWatchEngine(
             new WatchEngineSettings { PerformCheckOnStartup = true, CheckIntervalMinutes = 1 },
             adPostsStore: createStore());
-        secondEngine.RegisterAdsPortal(new SrealityCzAdsPortal("https://www.sreality.cz/hledani", new StubWebScraper(restartHtml)));
+        secondEngine.RegisterAdsPortal(new SrealityCzAdsPortal(portalUrl, new StubWebScraper(restartHtml)));
         secondEngine.RegisterAdPostsHandler(new LocalFileAdPostsHandler(
             new LocalFileAdPostsHandlerSettings { Enabled = true, MainFilePath = outputPath, PrintFormat = printFormat },
             numberFormat));
@@ -158,7 +159,7 @@ public sealed class WatcherPipelineIntegrationTests : IDisposable
     }
 
     private static int CountOccurrences(string text, string value) =>
-        Regex.Matches(text, Regex.Escape(value)).Count;
+        Regex.Matches(text, Regex.Escape(value), RegexOptions.None, TimeSpan.FromSeconds(1)).Count;
 
     public void Dispose()
     {

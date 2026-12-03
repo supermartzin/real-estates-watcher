@@ -6,6 +6,8 @@ namespace RealEstatesWatcher.Tests;
 
 public sealed class JsonFileAdPostsStoreTests : IDisposable
 {
+    private const string TestPortalName = "Test portal";
+
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"real-estates-watcher-json-store-tests-{Guid.NewGuid():N}");
 
     public JsonFileAdPostsStoreTests() => Directory.CreateDirectory(_directory);
@@ -29,12 +31,12 @@ public sealed class JsonFileAdPostsStoreTests : IDisposable
         var publishTime = new DateTime(2026, 11, 1, 10, 30, 0, DateTimeKind.Utc);
         var post = new RealEstateAdPost
         {
-            AdsPortalName = "Test Portal",
+            AdsPortalName = TestPortalName,
             Title = "Spacious 3+kk flat",
             Text = "Full description with details",
             Price = 1234567.89m,
             Address = "Brno-stred",
-            WebUrl = new Uri("https://example.test/ads/roundtrip?utm=1"),
+            WebUrl = CreateExampleUri("ads/roundtrip?utm=1"),
             Currency = Currency.EUR,
             Layout = Layout.ThreePlusKk,
             FloorArea = null,
@@ -71,34 +73,34 @@ public sealed class JsonFileAdPostsStoreTests : IDisposable
         var store = CreateStore(path);
         var firstSeen = new RealEstateAdPost
         {
-            AdsPortalName = "Test portal",
+            AdsPortalName = TestPortalName,
             Title = "First seen title",
             Text = "Original text",
             Price = 2_500_000m,
             Address = "Prague 1",
-            WebUrl = new Uri("https://example.test/ads/1?source=a"),
+            WebUrl = CreateExampleUri("ads/1?source=a"),
             Currency = Currency.CZK,
             Layout = Layout.TwoPlusKk
         };
         var duplicateWithDifferentQuery = new RealEstateAdPost
         {
-            AdsPortalName = "Test portal",
+            AdsPortalName = TestPortalName,
             Title = "Updated duplicate title",
             Text = "Duplicate text",
             Price = 2_600_000m,
             Address = "Prague 1",
-            WebUrl = new Uri("https://example.test/ads/1?source=b"),
+            WebUrl = CreateExampleUri("ads/1?source=b"),
             Currency = Currency.CZK,
             Layout = Layout.TwoPlusKk
         };
         var secondPost = new RealEstateAdPost
         {
-            AdsPortalName = "Test portal",
+            AdsPortalName = TestPortalName,
             Title = "Second listing",
             Text = "Second text",
             Price = 3_100_000m,
             Address = "Prague 2",
-            WebUrl = new Uri("https://example.test/ads/2"),
+            WebUrl = CreateExampleUri("ads/2"),
             Currency = Currency.CZK,
             Layout = Layout.ThreePlusOne
         };
@@ -110,20 +112,21 @@ public sealed class JsonFileAdPostsStoreTests : IDisposable
         Assert.Equal(2, loaded.Count);
         var items = loaded.ToArray();
         Assert.Equal("First seen title", items[0].Title);
-        Assert.Equal(new Uri("https://example.test/ads/1?source=a"), items[0].WebUrl);
-        Assert.Equal(new Uri("https://example.test/ads/2"), items[1].WebUrl);
+        Assert.Equal(CreateExampleUri("ads/1?source=a"), items[0].WebUrl);
+        Assert.Equal(CreateExampleUri("ads/2"), items[1].WebUrl);
     }
 
     [Fact]
     public async Task SaveNewPostsAsync_CreatesMissingParentDirectory_AndDoesNothingWhenBatchEmpty()
     {
-        var emptyBatchPath = Path.Combine(_directory, "never-created", "empty.json");
+        var emptyBatchDirectory = Path.Combine(_directory, "never-created");
+        var emptyBatchPath = Path.Combine(emptyBatchDirectory, "empty.json");
         var emptyStore = CreateStore(emptyBatchPath);
 
         await emptyStore.SaveNewPostsAsync([]);
 
         Assert.False(File.Exists(emptyBatchPath));
-        Assert.False(Directory.Exists(Path.GetDirectoryName(emptyBatchPath)!));
+        Assert.False(Directory.Exists(emptyBatchDirectory));
 
         var nestedPath = Path.Combine(_directory, "nested", "dir", "posts.json");
         var store = CreateStore(nestedPath);
@@ -160,8 +163,9 @@ public sealed class JsonFileAdPostsStoreTests : IDisposable
     {
         var path = Path.Combine(_directory, "null-element.json");
         var store = CreateStore(path);
+        var batchWithNull = new RealEstateAdPost[1];
 
-        await Assert.ThrowsAsync<ArgumentNullException>(() => store.SaveNewPostsAsync([null!]));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => store.SaveNewPostsAsync(batchWithNull));
         Assert.False(File.Exists(path));
     }
 
@@ -172,13 +176,13 @@ public sealed class JsonFileAdPostsStoreTests : IDisposable
         var store = CreateStore(path);
         var post = new RealEstateAdPost
         {
-            AdsPortalName = "Test portal",
+            AdsPortalName = TestPortalName,
             Title = "Encoded URL listing",
             Text = "Listing text",
             Price = 1_500_000m,
             Address = "Prague",
-            WebUrl = new Uri("https://example.test/ads/byt%203%2Bkk?q=a%20b"),
-            ImageUrl = new Uri("https://images.example.test/img%201.jpg"),
+            WebUrl = CreateExampleUri("ads/byt%203%2Bkk?q=a%20b"),
+            ImageUrl = CreateImagesUri("img%201.jpg"),
             Currency = Currency.CZK,
             Layout = Layout.ThreePlusKk
         };
@@ -219,19 +223,20 @@ public sealed class JsonFileAdPostsStoreTests : IDisposable
     public async Task LoadAllAsync_ThrowsStoreException_WhenEnumValueIsOutOfRange(int currency, int layout)
     {
         var path = Path.Combine(_directory, $"invalid-enum-{currency}-{layout}.json");
+        var listingUrl = CreateExampleUri("ads/1").AbsoluteUri;
         var json = $$"""
             {
               "version": 1,
               "posts": [
                 {
-                  "canonicalUrl": "https://example.test/ads/1",
+                  "canonicalUrl": "{{listingUrl}}",
                   "firstSeenAtUtc": "2026-11-01T00:00:00Z",
                   "adsPortalName": "Portal",
                   "title": "Title",
                   "text": "Text",
                   "price": 1000,
                   "address": "Prague",
-                  "webUrl": "https://example.test/ads/1",
+                  "webUrl": "{{listingUrl}}",
                   "currency": {{currency}},
                   "layout": {{layout}}
                 }
@@ -249,6 +254,12 @@ public sealed class JsonFileAdPostsStoreTests : IDisposable
         if (Directory.Exists(_directory))
             Directory.Delete(_directory, recursive: true);
     }
+
+    private static Uri CreateExampleUri(string relativePathAndQuery) =>
+        new(new UriBuilder(Uri.UriSchemeHttps, "example.test").Uri, relativePathAndQuery);
+
+    private static Uri CreateImagesUri(string relativePath) =>
+        new(new UriBuilder(Uri.UriSchemeHttps, "images.example.test").Uri, relativePath);
 
     private static JsonFileAdPostsStore CreateStore(string path) =>
         new(new JsonFileAdPostsStoreSettings { FilePath = path });

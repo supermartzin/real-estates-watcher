@@ -97,30 +97,9 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
     private async Task StartCoreAsync()
     {
-        if (IsRunning)
-            throw new RealEstatesWatchEngineException("Watcher is already running.");
-        if (_adsPortals.Count is 0)
-            throw new RealEstatesWatchEngineException("No Ads portals registered for watching.");
-        if (_handlers.Count is 0)
-            throw new RealEstatesWatchEngineException("No handlers registered for processing Ad posts.");
-        if (_settings.CheckIntervalMinutes < 1)
-            throw new RealEstatesWatchEngineException("Invalid check interval value: must be at least 1 minute.");
-        if (_settings.CheckIntervalMinutes >= int.MaxValue)
-            throw new RealEstatesWatchEngineException("Invalid check interval value: too big number.");
+        ValidateStartPreconditions();
 
-        IReadOnlyCollection<RealEstateAdPost> loadedPosts = [];
-        if (_adPostsStore is not null)
-        {
-            try
-            {
-                loadedPosts = await _adPostsStore.LoadAllAsync().ConfigureAwait(false);
-            }
-            catch (RealEstateAdPostsStoreException reapsEx)
-            {
-                throw new RealEstatesWatchEngineException($"Error loading persisted Ad posts: {reapsEx.Message}", reapsEx);
-            }
-        }
-
+        var loadedPosts = await LoadPersistedPostsAsync().ConfigureAwait(false);
         var isWarmStart = loadedPosts.Count > 0 || _posts.Count > 0;
         if (_adPostsStore is not null)
         {
@@ -129,108 +108,20 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
         if (_settings.StartCheckAtSpecificTime is not null && !_settings.PerformCheckOnStartup)
         {
-            if (_adPostsStore is not null && _postsPendingSave.Count > 0)
-            {
-                try
-                {
-                    await _adPostsStore.SaveNewPostsAsync(_postsPendingSave.ToArray()).ConfigureAwait(false);
-                    _postsPendingSave.Clear();
-                }
-                catch (RealEstateAdPostsStoreException reapsEx)
-                {
-                    throw new RealEstatesWatchEngineException($"Error saving Ad posts to store: {reapsEx.Message}", reapsEx);
-                }
-            }
-
-            foreach (var post in loadedPosts)
-            {
-                _posts.Add(post);
-            }
-
-            // just start timer with initial delay to the next specific time without performing initial check
-            var checkInterval = CalculateIntervalForNextCheckTime(out var nextCheck);
-
-            logger?.LogInformation(
-                "Real estates Watcher has been started without initial ads check with periodic " +
-                "checking interval of {CheckInterval} minute(s), next check at {NextCheckTime}.",
-                _settings.CheckIntervalMinutes, nextCheck);
-            
-            StartTimer(checkInterval);
-            
+            await StartWithDeferredCheckAsync(loadedPosts).ConfigureAwait(false);
             return;
         }
 
         try
         {
-            // make initial load of posts
-            var posts = await GetCurrentAdsPortalsSnapshot().ConfigureAwait(false);
-
-            if (posts.Count is 0)
-            {
-                logger?.LogDebug("No initial posts downloaded.");
-            }
-            else
-            {
-                logger?.LogDebug("Downloaded initial {PostsCount} post(s) from {PortalsCount} portal(s).", posts.Count, _adsPortals.Count);
-            }
-
-            // run posts through filters
-            posts = _filters.Aggregate(posts, (current, filter) => filter.Filter(current).ToList());
-
-            if (posts.Count is 0)
-            {
-                logger?.LogDebug("All downloaded posts have been filtered based on set filters.");
-            }
-            else
-            {
-                logger?.LogDebug("Filtered {Count} post(s) from all downloaded posts.", posts.Count);
-            }
-
+            var posts = await GetFilteredInitialPostsAsync().ConfigureAwait(false);
             if (isWarmStart)
             {
-                var knownPosts = new HashSet<RealEstateAdPost>(_posts);
-                knownPosts.UnionWith(loadedPosts);
-                var deliveredPosts = await DeliverPendingPostsAsync(posts.Where(post => !knownPosts.Contains(post))).ConfigureAwait(false);
-
-                _posts.UnionWith(loadedPosts);
-                _posts.UnionWith(deliveredPosts);
-
-                if (_adPostsStore is not null)
-                {
-                    _postsPendingSave.AddRange(deliveredPosts);
-                    if (_postsPendingSave.Count > 0)
-                    {
-                        await _adPostsStore.SaveNewPostsAsync(_postsPendingSave.ToArray()).ConfigureAwait(false);
-                        _postsPendingSave.Clear();
-                    }
-                }
-
-                logger?.LogDebug("Warm start completed - delivered {DeliveredPostsCount} unseen Ad post(s).", deliveredPosts.Count);
+                await CompleteWarmStartAsync(loadedPosts, posts).ConfigureAwait(false);
             }
             else
             {
-                if (posts.Count > 0)
-                {
-                    // notify handlers
-                    foreach (var handler in _handlers)
-                    {
-                        if (!handler.IsEnabled)
-                            continue;
-
-                        await handler.HandleInitialRealEstateAdPostsAsync(posts).ConfigureAwait(false);
-                    }
-
-                    logger?.LogDebug("Handlers notified about initial posts.");
-
-                    _posts.UnionWith(posts);
-
-                    if (_adPostsStore is not null)
-                    {
-                        _postsPendingSave.AddRange(posts);
-                        await _adPostsStore.SaveNewPostsAsync(_postsPendingSave.ToArray()).ConfigureAwait(false);
-                        _postsPendingSave.Clear();
-                    }
-                }
+                await CompleteColdStartAsync(posts).ConfigureAwait(false);
             }
         }
         catch (RealEstateAdsPortalException reapEx)
@@ -241,10 +132,6 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
         {
             throw new RealEstatesWatchEngineException($"Error notifying Ad post handlers: {reaphEx.Message}", reaphEx);
         }
-        catch (RealEstateAdPostsStoreException reapsEx)
-        {
-            throw new RealEstatesWatchEngineException($"Error saving Ad posts to store: {reapsEx.Message}", reapsEx);
-        }
 
         StartTimer(CalculateIntervalForNextCheckTime(out var nextCheckTime));
 
@@ -252,6 +139,125 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
             "Real estates Watcher has been started with initial ads check and periodic checking interval of " +
             "{CheckInterval} minute(s), next check scheduled at {NextCheckTime}.",
             _settings.CheckIntervalMinutes, nextCheckTime);
+    }
+
+    private void ValidateStartPreconditions()
+    {
+        if (IsRunning)
+            throw new RealEstatesWatchEngineException("Watcher is already running.");
+        if (_adsPortals.Count is 0)
+            throw new RealEstatesWatchEngineException("No Ads portals registered for watching.");
+        if (_handlers.Count is 0)
+            throw new RealEstatesWatchEngineException("No handlers registered for processing Ad posts.");
+        if (_settings.CheckIntervalMinutes < 1)
+            throw new RealEstatesWatchEngineException("Invalid check interval value: must be at least 1 minute.");
+        if (_settings.CheckIntervalMinutes >= int.MaxValue)
+            throw new RealEstatesWatchEngineException("Invalid check interval value: too big number.");
+    }
+
+    private async Task<IReadOnlyCollection<RealEstateAdPost>> LoadPersistedPostsAsync()
+    {
+        if (_adPostsStore is null)
+            return [];
+
+        try
+        {
+            return await _adPostsStore.LoadAllAsync().ConfigureAwait(false);
+        }
+        catch (RealEstateAdPostsStoreException reapsEx)
+        {
+            throw new RealEstatesWatchEngineException($"Error loading persisted Ad posts: {reapsEx.Message}", reapsEx);
+        }
+    }
+
+    private async Task StartWithDeferredCheckAsync(IReadOnlyCollection<RealEstateAdPost> loadedPosts)
+    {
+        await FlushPendingPostsOrThrowAsync().ConfigureAwait(false);
+        _posts.UnionWith(loadedPosts);
+
+        // just start timer with initial delay to the next specific time without performing initial check
+        var checkInterval = CalculateIntervalForNextCheckTime(out var nextCheck);
+
+        logger?.LogInformation(
+            "Real estates Watcher has been started without initial ads check with periodic " +
+            "checking interval of {CheckInterval} minute(s), next check at {NextCheckTime}.",
+            _settings.CheckIntervalMinutes, nextCheck);
+
+        StartTimer(checkInterval);
+    }
+
+    private async Task<IList<RealEstateAdPost>> GetFilteredInitialPostsAsync()
+    {
+        var posts = await GetCurrentAdsPortalsSnapshot().ConfigureAwait(false);
+
+        if (posts.Count is 0)
+            logger?.LogDebug("No initial posts downloaded.");
+        else
+            logger?.LogDebug("Downloaded initial {PostsCount} post(s) from {PortalsCount} portal(s).", posts.Count, _adsPortals.Count);
+
+        posts = _filters.Aggregate(posts, (current, filter) => filter.Filter(current).ToList());
+
+        if (posts.Count is 0)
+            logger?.LogDebug("All downloaded posts have been filtered based on set filters.");
+        else
+            logger?.LogDebug("Filtered {Count} post(s) from all downloaded posts.", posts.Count);
+
+        return posts;
+    }
+
+    private async Task CompleteWarmStartAsync(IReadOnlyCollection<RealEstateAdPost> loadedPosts, IList<RealEstateAdPost> posts)
+    {
+        var knownPosts = new HashSet<RealEstateAdPost>(_posts);
+        knownPosts.UnionWith(loadedPosts);
+        var deliveredPosts = await DeliverPendingPostsAsync(posts.Where(post => !knownPosts.Contains(post))).ConfigureAwait(false);
+
+        _posts.UnionWith(loadedPosts);
+        _posts.UnionWith(deliveredPosts);
+
+        if (_adPostsStore is not null)
+        {
+            _postsPendingSave.AddRange(deliveredPosts);
+            await FlushPendingPostsOrThrowAsync().ConfigureAwait(false);
+        }
+
+        logger?.LogDebug("Warm start completed - delivered {DeliveredPostsCount} unseen Ad post(s).", deliveredPosts.Count);
+    }
+
+    private async Task CompleteColdStartAsync(IList<RealEstateAdPost> posts)
+    {
+        if (posts.Count == 0)
+            return;
+
+        foreach (var handler in _handlers.Where(handler => handler.IsEnabled))
+        {
+            await handler.HandleInitialRealEstateAdPostsAsync(posts).ConfigureAwait(false);
+        }
+
+        logger?.LogDebug("Handlers notified about initial posts.");
+
+        _posts.UnionWith(posts);
+
+        if (_adPostsStore is not null)
+        {
+            _postsPendingSave.AddRange(posts);
+            await FlushPendingPostsOrThrowAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task FlushPendingPostsOrThrowAsync()
+    {
+        if (_adPostsStore is null || _postsPendingSave.Count == 0)
+            return;
+
+        try
+        {
+            await _adPostsStore.SaveNewPostsAsync(_postsPendingSave.ToArray()).ConfigureAwait(false);
+            _postsPendingSave.Clear();
+        }
+        catch (RealEstateAdPostsStoreException reapsEx)
+        {
+            throw new RealEstatesWatchEngineException($"Error saving Ad posts to store: {reapsEx.Message}", reapsEx);
+        }
     }
 
     public async Task StopAsync()
@@ -279,6 +285,15 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
         logger?.LogInformation("Real estates Watcher has been stopped.");
         logger?.LogInformation("------------------------------------------------");
+    }
+
+    internal void AdvanceTimerForTests(double millisecondsInterval = 50)
+    {
+        lock (_timerLock)
+        {
+            if (_timer is not null)
+                _timer.Interval = millisecondsInterval;
+        }
     }
 
     private bool StartTimer(double millisecondsInterval, Timer? elapsedTimer = null)
@@ -405,12 +420,9 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
     private async Task<List<RealEstateAdPost>> DeliverPendingPostsAsync(IEnumerable<RealEstateAdPost> newPosts)
     {
-        foreach (var post in newPosts)
+        foreach (var post in newPosts.Where(post => !_pendingDeliveries.ContainsKey(post)))
         {
-            if (!_pendingDeliveries.ContainsKey(post))
-            {
-                _pendingDeliveries.Add(post, _handlers.Where(handler => handler.IsEnabled).ToHashSet());
-            }
+            _pendingDeliveries.Add(post, _handlers.Where(handler => handler.IsEnabled).ToHashSet());
         }
 
         if (_pendingDeliveries.Count == 0)

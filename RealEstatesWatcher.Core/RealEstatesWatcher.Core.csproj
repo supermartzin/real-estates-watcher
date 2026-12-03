@@ -19,4 +19,8 @@
     <ProjectReference Include="..\Tools\RealEstatesWatcher.Tools.Attributes\RealEstatesWatcher.Tools.Attributes.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="RealEstatesWatcher.Core.Tests" />
+  </ItemGroup>
+
 </Project>

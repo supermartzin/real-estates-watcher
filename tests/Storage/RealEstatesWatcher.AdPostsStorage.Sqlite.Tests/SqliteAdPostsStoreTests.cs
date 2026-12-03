@@ -46,7 +46,7 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
             Text = "Full description with details",
             Price = 1234567.89m,
             Address = "Brno-stred",
-            WebUrl = new Uri("https://example.test/ads/roundtrip?utm=1"),
+            WebUrl = CreateExampleUri("ads/roundtrip?utm=1"),
             Currency = Currency.EUR,
             Layout = Layout.ThreePlusKk,
             FloorArea = null,
@@ -62,13 +62,13 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
             Text = "Listing without price",
             Price = 0m,
             Address = "Prague 5",
-            WebUrl = new Uri("https://example.test/ads/zero"),
+            WebUrl = CreateExampleUri("ads/zero"),
             Currency = Currency.Other,
             Layout = Layout.NotSpecified,
             FloorArea = 54.75m,
             AdditionalFees = 2450.50m,
             PriceComment = null,
-            ImageUrl = new Uri("https://images.example.test/zero.jpg"),
+            ImageUrl = CreateImagesUri("zero.jpg"),
             PublishTime = null
         };
 
@@ -110,36 +110,37 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
     {
         var dbPath = Path.Combine(_directory, "dedup.db");
         var store = CreateStore(dbPath);
+        const string portalName = "Test portal";
         var original = new RealEstateAdPost
         {
-            AdsPortalName = "Test portal",
+            AdsPortalName = portalName,
             Title = "Original title",
             Text = "Original text",
             Price = 2_500_000m,
             Address = "Prague 1",
-            WebUrl = new Uri("https://example.test/ads/1?ref=1"),
+            WebUrl = CreateExampleUri("ads/1?ref=1"),
             Currency = Currency.CZK,
             Layout = Layout.TwoPlusKk
         };
         var duplicate = new RealEstateAdPost
         {
-            AdsPortalName = "Test portal",
+            AdsPortalName = portalName,
             Title = "Duplicate title",
             Text = "Duplicate text",
             Price = 2_900_000m,
             Address = "Prague 1",
-            WebUrl = new Uri("https://example.test/ads/1?ref=2"),
+            WebUrl = CreateExampleUri("ads/1?ref=2"),
             Currency = Currency.CZK,
             Layout = Layout.TwoPlusKk
         };
         var second = new RealEstateAdPost
         {
-            AdsPortalName = "Test portal",
+            AdsPortalName = portalName,
             Title = "Second listing",
             Text = "Second text",
             Price = 3_100_000m,
             Address = "Prague 2",
-            WebUrl = new Uri("https://example.test/ads/2"),
+            WebUrl = CreateExampleUri("ads/2"),
             Currency = Currency.CZK,
             Layout = Layout.ThreePlusOne
         };
@@ -150,11 +151,11 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
 
         Assert.Equal(2, loaded.Count);
         var byCanonical = loaded.ToDictionary(p => p.WebUrl.GetLeftPart(UriPartial.Path));
-        var kept = byCanonical["https://example.test/ads/1"];
+        var kept = byCanonical[CreateExampleUri("ads/1").AbsoluteUri];
         Assert.Equal("Original title", kept.Title);
         Assert.Equal(2_500_000m, kept.Price);
-        Assert.Equal(new Uri("https://example.test/ads/1?ref=1"), kept.WebUrl);
-        Assert.True(byCanonical.ContainsKey("https://example.test/ads/2"));
+        Assert.Equal(CreateExampleUri("ads/1?ref=1"), kept.WebUrl);
+        Assert.True(byCanonical.ContainsKey(CreateExampleUri("ads/2").AbsoluteUri));
     }
 
     [Fact]
@@ -185,19 +186,19 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData("NULL", "'valid-portal'", "'1000'", "1", "1", "'https://example.test/ads/1'")]
-    [InlineData("'not-a-valid-uri'", "'valid-portal'", "'1000'", "1", "1", "'https://example.test/ads/2'")]
-    [InlineData("'https://example.test/ads/3'", "'valid-portal'", "'not-a-decimal'", "1", "1", "'https://example.test/ads/3'")]
-    [InlineData("'https://example.test/ads/4'", "'valid-portal'", "'1000'", "NULL", "1", "'https://example.test/ads/4'")]
-    [InlineData("'https://example.test/ads/5'", "'valid-portal'", "'1000'", "999", "1", "'https://example.test/ads/5'")]
-    [InlineData("'https://example.test/ads/6'", "'valid-portal'", "'1000'", "1", "999", "'https://example.test/ads/6'")]
+    [InlineData(null, "valid-portal", "1000", 1, 1, "ads/1")]
+    [InlineData("not-a-valid-uri", "valid-portal", "1000", 1, 1, "ads/2")]
+    [InlineData("ads/3", "valid-portal", "not-a-decimal", 1, 1, "ads/3")]
+    [InlineData("ads/4", "valid-portal", "1000", null, 1, "ads/4")]
+    [InlineData("ads/5", "valid-portal", "1000", 999, 1, "ads/5")]
+    [InlineData("ads/6", "valid-portal", "1000", 1, 999, "ads/6")]
     public async Task LoadAllAsync_ThrowsStoreException_WhenAdPostsRowIsCorrupted(
-        string webUrlSql,
-        string portalSql,
-        string priceSql,
-        string currencySql,
-        string layoutSql,
-        string canonicalUrlSql)
+        string? webUrlOrPath,
+        string portal,
+        string price,
+        int? currency,
+        int layout,
+        string canonicalPath)
     {
         var dbPath = Path.Combine(_directory, $"corrupted-row-{Guid.NewGuid():N}.db");
         var connectionString = new SqliteConnectionStringBuilder
@@ -206,11 +207,18 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
             Pooling = false
         }.ToString();
 
+        var webUrl = webUrlOrPath is null
+            ? null
+            : webUrlOrPath.StartsWith("ads/", StringComparison.Ordinal)
+                ? CreateExampleUri(webUrlOrPath).AbsoluteUri
+                : webUrlOrPath;
+        var canonicalUrl = CreateExampleUri(canonicalPath).AbsoluteUri;
+
         await using (var connection = new SqliteConnection(connectionString))
         {
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
-            command.CommandText = $"""
+            command.CommandText = """
                 CREATE TABLE ad_posts (
                     canonical_url TEXT PRIMARY KEY,
                     ads_portal_name TEXT NOT NULL,
@@ -232,10 +240,16 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
                     canonical_url, ads_portal_name, title, text, price, currency, layout,
                     address, web_url, first_seen_at_utc
                 ) VALUES (
-                    {canonicalUrlSql}, {portalSql}, 'Title', 'Text', {priceSql}, {currencySql}, {layoutSql},
-                    'Prague', {webUrlSql}, '2026-11-01T00:00:00.0000000Z'
+                    $canonical_url, $ads_portal_name, 'Title', 'Text', $price, $currency, $layout,
+                    'Prague', $web_url, '2026-11-01T00:00:00.0000000Z'
                 );
                 """;
+            command.Parameters.AddWithValue("$canonical_url", canonicalUrl);
+            command.Parameters.AddWithValue("$ads_portal_name", portal);
+            command.Parameters.AddWithValue("$price", price);
+            command.Parameters.AddWithValue("$currency", (object?)currency ?? DBNull.Value);
+            command.Parameters.AddWithValue("$layout", layout);
+            command.Parameters.AddWithValue("$web_url", (object?)webUrl ?? DBNull.Value);
             await command.ExecuteNonQueryAsync();
         }
 
@@ -270,6 +284,12 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
             Directory.Delete(_directory, recursive: true);
         }
     }
+
+    private static Uri CreateExampleUri(string relativePathAndQuery) =>
+        new(new UriBuilder(Uri.UriSchemeHttps, "example.test").Uri, relativePathAndQuery);
+
+    private static Uri CreateImagesUri(string relativePath) =>
+        new(new UriBuilder(Uri.UriSchemeHttps, "images.example.test").Uri, relativePath);
 
     private static SqliteAdPostsStore CreateStore(string dbPath) =>
         new(new SqliteAdPostsStoreSettings { DatabasePath = dbPath });
