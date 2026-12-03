@@ -95,6 +95,7 @@ Useful commands:
 - Stop and remove the container: `docker compose down`
 
 If you enable `[file]` output in `config.ini`, uncomment the `./output:/app/output` volume in [`docker-compose.yml`](docker-compose.yml) and set `main_path` / `new_posts_path` under `/app/output/`.
+If you enable `[storage]` in `config.ini`, uncomment the `./data:/app/data` volume in [`docker-compose.yml`](docker-compose.yml) and set `path` under `/app/data/` (e.g. `/app/data/ad-posts.db`).
 
 #### With `docker build` and `docker run`
 
@@ -108,7 +109,7 @@ docker run -d \
   real-estates-watcher:latest
 ```
 
-If you enable file output, set its paths to a writable directory or mounted volume.
+If you enable file output or persistent storage, set their paths to a writable directory or mounted volume.
 
 ## 📝 Configuration
 
@@ -208,3 +209,10 @@ Use a unique numeric key for each URL. INI comments (`;`) disable entries; blank
     path_to_script=                   # <string>  | required | path to web scraping script
     page_scraping_timeout_seconds=    # <number>  | required | maximum timeout for scraping a single webpage (when set to 0 waits indefinitely)
     path_to_cookies_file=             # <string>  | optional | path to file with cookies that may be needed with some Ad portals (see README)
+
+**`[storage]`** - optional persistent storage of seen Ad posts across restarts (omit the section or set `enabled=false` to disable)
+
+    [storage]
+    enabled=                          # <bool>    | optional | enable/disable persistent storage (defaults to 'false')
+    provider=                         # <string>  | required | storage backend when enabled: 'Json' or 'Sqlite' (case-insensitive)
+    path=                             # <string>  | required | file path to the JSON file or SQLite database (relative to working directory)

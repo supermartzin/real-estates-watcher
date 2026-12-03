@@ -34,6 +34,11 @@
     <File Path="global.json" />
     <File Path="README.md" />
   </Folder>
+  <Folder Name="/Storage/">
+    <Project Path="Storage/RealEstatesWatcher.AdPostsStorage.Contracts/RealEstatesWatcher.AdPostsStorage.Contracts.csproj" />
+    <Project Path="Storage/RealEstatesWatcher.AdPostsStorage.Json/RealEstatesWatcher.AdPostsStorage.Json.csproj" />
+    <Project Path="Storage/RealEstatesWatcher.AdPostsStorage.Sqlite/RealEstatesWatcher.AdPostsStorage.Sqlite.csproj" />
+  </Folder>
   <Folder Name="/Tools/">
     <File Path="Tools/post-email-template.html" />
     <Project Path="Tools/RealEstatesWatcher.Tools.Attributes/RealEstatesWatcher.Tools.Attributes.csproj" Id="1d161496-31e0-47f9-996f-25a19b303554" />
@@ -76,6 +81,10 @@
   </Folder>
   <Folder Name="/Tests/Scrapers/">
     <Project Path="tests/Scrapers/RealEstatesWatcher.Scrapers.Tests/RealEstatesWatcher.Scrapers.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Storage/">
+    <Project Path="tests/Storage/RealEstatesWatcher.AdPostsStorage.Json.Tests/RealEstatesWatcher.AdPostsStorage.Json.Tests.csproj" />
+    <Project Path="tests/Storage/RealEstatesWatcher.AdPostsStorage.Sqlite.Tests/RealEstatesWatcher.AdPostsStorage.Sqlite.Tests.csproj" />
   </Folder>
   <Folder Name="/Tests/Tools/">
     <Project Path="tests/Tools/RealEstatesWatcher.Tools.Attributes.Tests/RealEstatesWatcher.Tools.Attributes.Tests.csproj" />

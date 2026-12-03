@@ -7,5 +7,8 @@
     <ProjectReference Include="..\..\..\Portals\RealEstatesWatcher.AdsPortals.SrealityCz\RealEstatesWatcher.AdsPortals.SrealityCz.csproj" />
     <ProjectReference Include="..\..\..\Scrapers\RealEstatesWatcher.Scrapers\RealEstatesWatcher.Scrapers.csproj" />
     <ProjectReference Include="..\..\..\Scrapers\RealEstatesWatcher.Scrapers.Contracts\RealEstatesWatcher.Scrapers.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\Storage\RealEstatesWatcher.AdPostsStorage.Contracts\RealEstatesWatcher.AdPostsStorage.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\Storage\RealEstatesWatcher.AdPostsStorage.Json\RealEstatesWatcher.AdPostsStorage.Json.csproj" />
+    <ProjectReference Include="..\..\..\Storage\RealEstatesWatcher.AdPostsStorage.Sqlite\RealEstatesWatcher.AdPostsStorage.Sqlite.csproj" />
   </ItemGroup>
 </Project>

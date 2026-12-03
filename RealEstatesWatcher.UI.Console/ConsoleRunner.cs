@@ -1,4 +1,4 @@
-﻿using Google.Cloud.Diagnostics.Common;
+using Google.Cloud.Diagnostics.Common;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -9,6 +9,9 @@ using NLog.Extensions.Logging;
 using RealEstatesWatcher.AdPostsFilters.BasicFilter;
 using RealEstatesWatcher.AdPostsHandlers.Email;
 using RealEstatesWatcher.AdPostsHandlers.File;
+using RealEstatesWatcher.AdPostsStorage.Contracts;
+using RealEstatesWatcher.AdPostsStorage.Json;
+using RealEstatesWatcher.AdPostsStorage.Sqlite;
 using RealEstatesWatcher.AdsPortals.BazosCz;
 using RealEstatesWatcher.AdsPortals.BezrealitkyCz;
 using RealEstatesWatcher.AdsPortals.BidliCz;
@@ -56,15 +59,16 @@ public class ConsoleRunner
         Logger.LogInformation("------------------------------------------------");
 
         var configuration = WatcherConfiguration.Load(CmdArguments.ConfigFilePath);
-        ConfigureDependencyInjection(configuration);
-        if (_container is null)
-        {
-            Logger.LogCritical("Error starting Real estates Watcher: Unable to build all required components.");
-            return;
-        }
 
         try
         {
+            ConfigureDependencyInjection(configuration);
+            if (_container is null)
+            {
+                Logger.LogCritical("Error starting Real estates Watcher: Unable to build all required components.");
+                return;
+            }
+
             var watcher = _container.GetRequiredService<RealEstatesWatchEngine>();
             RegisterAdsPortals(watcher, _container, configuration.PortalUrls);
             RegisterAdPostsHandlers(watcher, _container, configuration);
@@ -128,11 +132,58 @@ public class ConsoleRunner
             collection.AddSingleton<IWebScraper, LocalNodejsConsoleWebScraper>();
         }
 
+        // add storage
+        var adPostsStore = CreateAdPostsStore(configuration.Storage);
+        if (adPostsStore is not null)
+        {
+            collection.AddSingleton<IRealEstateAdPostsStore>(adPostsStore);
+        }
+
         // add engine
         collection.AddSingleton(configuration.Engine);
         collection.AddSingleton<RealEstatesWatchEngine>();
 
         _container = collection.BuildServiceProvider();
+    }
+
+    internal static IRealEstateAdPostsStore? CreateAdPostsStore(StorageSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        if (!settings.Enabled)
+            return null;
+
+        StorageProvider provider;
+        if (!string.IsNullOrWhiteSpace(settings.RawProvider))
+        {
+            if (!WatcherConfiguration.TryParseStorageProvider(settings.RawProvider, out provider))
+                throw new RealEstatesWatchEngineException($"Unsupported storage provider '{settings.RawProvider}'. Allowed values: Json, Sqlite.");
+        }
+        else if (settings.Provider.HasValue && Enum.IsDefined(settings.Provider.Value))
+        {
+            provider = settings.Provider.Value;
+        }
+        else
+        {
+            throw new RealEstatesWatchEngineException("Storage is enabled, but storage provider is not specified.");
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.Path))
+            throw new RealEstatesWatchEngineException("Storage is enabled, but storage path is not specified.");
+
+        try
+        {
+            return provider switch
+            {
+                StorageProvider.Json => new JsonFileAdPostsStore(new JsonFileAdPostsStoreSettings { FilePath = settings.Path }),
+                StorageProvider.Sqlite => new SqliteAdPostsStore(new SqliteAdPostsStoreSettings { DatabasePath = settings.Path }),
+                _ => throw new RealEstatesWatchEngineException($"Unsupported storage provider '{provider}'.")
+            };
+        }
+        catch (RealEstateAdPostsStoreException reapsEx)
+        {
+            throw new RealEstatesWatchEngineException($"Error initializing ad posts storage: {reapsEx.Message}", reapsEx);
+        }
     }
 
     private static void AddAndSetUpGoogleLogging(ILoggingBuilder loggingBuilder, GoogleCloudSettings settings)
