@@ -194,6 +194,56 @@ public sealed class JsonFileAdPostsStoreTests : IDisposable
         Assert.Equal(post.ImageUrl, roundTripped.ImageUrl);
     }
 
+    [Fact]
+    public void Constructor_RejectsDirectoryPaths()
+    {
+        Assert.Throws<RealEstateAdPostsStoreException>(() => CreateStore(_directory));
+        Assert.Throws<RealEstateAdPostsStoreException>(() => CreateStore(_directory + Path.DirectorySeparatorChar));
+    }
+
+    [Fact]
+    public async Task SaveNewPostsAsync_TrimsWhitespaceAroundFilePath()
+    {
+        var path = Path.Combine(_directory, "trimmed.json");
+        var store = CreateStore($"  {path}  ");
+
+        await store.SaveNewPostsAsync([TestData.CreatePost("trimmed")]);
+
+        Assert.True(File.Exists(path));
+        Assert.Single(await store.LoadAllAsync());
+    }
+
+    [Theory]
+    [InlineData(999, 3)]
+    [InlineData(0, 999)]
+    public async Task LoadAllAsync_ThrowsStoreException_WhenEnumValueIsOutOfRange(int currency, int layout)
+    {
+        var path = Path.Combine(_directory, $"invalid-enum-{currency}-{layout}.json");
+        var json = $$"""
+            {
+              "version": 1,
+              "posts": [
+                {
+                  "canonicalUrl": "https://example.test/ads/1",
+                  "firstSeenAtUtc": "2026-11-01T00:00:00Z",
+                  "adsPortalName": "Portal",
+                  "title": "Title",
+                  "text": "Text",
+                  "price": 1000,
+                  "address": "Prague",
+                  "webUrl": "https://example.test/ads/1",
+                  "currency": {{currency}},
+                  "layout": {{layout}}
+                }
+              ]
+            }
+            """;
+        await File.WriteAllTextAsync(path, json);
+        var store = CreateStore(path);
+
+        await Assert.ThrowsAsync<RealEstateAdPostsStoreException>(() => store.LoadAllAsync());
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))

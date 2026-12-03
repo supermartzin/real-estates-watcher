@@ -1,4 +1,4 @@
-﻿using Google.Cloud.Diagnostics.Common;
+using Google.Cloud.Diagnostics.Common;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -136,7 +136,7 @@ public class ConsoleRunner
         var adPostsStore = CreateAdPostsStore(configuration.Storage);
         if (adPostsStore is not null)
         {
-            collection.AddSingleton(adPostsStore);
+            collection.AddSingleton<IRealEstateAdPostsStore>(adPostsStore);
         }
 
         // add engine
@@ -156,7 +156,7 @@ public class ConsoleRunner
         StorageProvider provider;
         if (!string.IsNullOrWhiteSpace(settings.RawProvider))
         {
-            if (!Enum.TryParse(settings.RawProvider.Trim(), ignoreCase: true, out provider) || !Enum.IsDefined(provider))
+            if (!WatcherConfiguration.TryParseStorageProvider(settings.RawProvider, out provider))
                 throw new RealEstatesWatchEngineException($"Unsupported storage provider '{settings.RawProvider}'. Allowed values: Json, Sqlite.");
         }
         else if (settings.Provider.HasValue && Enum.IsDefined(settings.Provider.Value))

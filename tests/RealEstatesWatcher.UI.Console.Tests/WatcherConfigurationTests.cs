@@ -293,6 +293,24 @@ public sealed class WatcherConfigurationTests : IDisposable
         }));
     }
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("1")]
+    [InlineData("-1")]
+    [InlineData("Json,Sqlite")]
+    public void Load_AndCreateAdPostsStore_RejectNumericOrCompositeProviderStrings(string providerValue)
+    {
+        var settings = Load($"""
+            [storage]
+            enabled=true
+            provider={providerValue}
+            path=ads.db
+            """);
+
+        Assert.Null(settings.Storage.Provider);
+        Assert.Throws<RealEstatesWatchEngineException>(() => ConsoleRunner.CreateAdPostsStore(settings.Storage));
+    }
+
     [Fact]
     public void Load_ReportsMissingFiles()
     {

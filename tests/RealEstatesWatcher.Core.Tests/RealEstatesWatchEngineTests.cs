@@ -469,7 +469,7 @@ public class RealEstatesWatchEngineTests
             {
                 CheckIntervalMinutes = 1,
                 PerformCheckOnStartup = false,
-                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(3))
+                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(30))
             },
             adPostsStore: store);
         engine.RegisterAdsPortal(portal);
@@ -479,6 +479,7 @@ public class RealEstatesWatchEngineTests
         try
         {
             Assert.Equal(0, portal.CallCount);
+            AdvancePeriodicCheck(engine);
             var delivered = await tickNotifiedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
             Assert.Equal(post2, delivered);
@@ -516,7 +517,7 @@ public class RealEstatesWatchEngineTests
     }
 
     [Fact]
-    public async Task Start_WarmStartRetryAfterStoreSaveFailure_NotifiesAndPersistsUnseenAds()
+    public async Task Start_WarmStartRetryAfterStoreSaveFailure_PersistsWithoutRedelivering()
     {
         var post1 = TestData.CreatePost("1");
         var post2 = TestData.CreatePost("2");
@@ -527,7 +528,10 @@ public class RealEstatesWatchEngineTests
         };
         var handler = new RecordingHandler();
         var engine = CreateEngine(adPostsStore: store);
-        engine.RegisterAdsPortal(new StubPortal("Portal", [post1, post2]));
+        engine.RegisterAdsPortal(new StubPortal("Portal", [])
+        {
+            PostsProvider = callCount => callCount == 1 ? [post1, post2] : [post1]
+        });
         engine.RegisterAdPostsHandler(handler);
 
         var firstAttemptException = await Assert.ThrowsAsync<RealEstatesWatchEngineException>(() => engine.StartAsync());
@@ -545,7 +549,7 @@ public class RealEstatesWatchEngineTests
             Assert.True(engine.IsRunning);
             Assert.Empty(handler.InitialBatches);
             Assert.Empty(handler.NewBatches);
-            Assert.Equal([post2], handler.NewPosts);
+            Assert.Empty(handler.NewPosts);
 
             var savedBatch = Assert.Single(store.SavedBatches);
             Assert.Equal([post2], savedBatch);
@@ -555,6 +559,90 @@ public class RealEstatesWatchEngineTests
             if (engine.IsRunning)
                 await engine.StopAsync();
         }
+    }
+
+    [Fact]
+    public async Task Start_ColdStartRetryAfterStoreSaveFailure_TreatsInMemoryPostsAsWarmStart()
+    {
+        var post1 = TestData.CreatePost("1");
+        var post2 = TestData.CreatePost("2");
+        var store = new StubAdPostsStore { ThrowOnSave = true };
+        var handler = new RecordingHandler();
+        var engine = CreateEngine(adPostsStore: store);
+        engine.RegisterAdsPortal(new StubPortal("Portal", [])
+        {
+            PostsProvider = callCount => callCount == 1 ? [post1] : [post1, post2]
+        });
+        engine.RegisterAdPostsHandler(handler);
+
+        var firstAttemptException = await Assert.ThrowsAsync<RealEstatesWatchEngineException>(() => engine.StartAsync());
+        Assert.Same(store.SaveException, firstAttemptException.InnerException);
+        Assert.False(engine.IsRunning);
+        Assert.Single(handler.InitialBatches);
+        Assert.Empty(store.SavedBatches);
+
+        handler.InitialBatches.Clear();
+        store.ThrowOnSave = false;
+
+        await engine.StartAsync();
+        try
+        {
+            Assert.True(engine.IsRunning);
+            Assert.Empty(handler.InitialBatches);
+            Assert.Equal([post2], handler.NewPosts);
+
+            var savedBatch = Assert.Single(store.SavedBatches);
+            Assert.Equal([post1, post2], savedBatch);
+        }
+        finally
+        {
+            if (engine.IsRunning)
+                await engine.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Stop_FlushesPendingStoreSaves()
+    {
+        var post1 = TestData.CreatePost("1");
+        var post2 = TestData.CreatePost("2");
+        var store = new StubAdPostsStore
+        {
+            InitialPosts = [post1],
+            ThrowOnSave = true
+        };
+        var tickScheduledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logger = new RecordingLogger
+        {
+            OnLog = (_, message) =>
+            {
+                if (message.Contains("Next periodic check is scheduled", StringComparison.Ordinal))
+                    tickScheduledTcs.TrySetResult();
+            }
+        };
+        var handler = new RecordingHandler();
+        var engine = CreateEngine(
+            new WatchEngineSettings
+            {
+                CheckIntervalMinutes = 1,
+                PerformCheckOnStartup = false,
+                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(30))
+            },
+            logger,
+            store);
+        engine.RegisterAdsPortal(new StubPortal("Portal", [post1, post2]));
+        engine.RegisterAdPostsHandler(handler);
+
+        await engine.StartAsync();
+        AdvancePeriodicCheck(engine);
+        await tickScheduledTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(store.SavedBatches);
+
+        store.ThrowOnSave = false;
+        await engine.StopAsync();
+
+        var savedBatch = Assert.Single(store.SavedBatches);
+        Assert.Equal([post2], savedBatch);
     }
 
     [Fact]
@@ -654,7 +742,7 @@ public class RealEstatesWatchEngineTests
             {
                 CheckIntervalMinutes = 1,
                 PerformCheckOnStartup = false,
-                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(3))
+                StartCheckAtSpecificTime = TimeOnly.FromDateTime(DateTime.UtcNow.AddSeconds(30))
             },
             logger,
             store);
@@ -664,6 +752,7 @@ public class RealEstatesWatchEngineTests
         await engine.StartAsync();
         try
         {
+            AdvancePeriodicCheck(engine);
             await tick1ScheduledTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
             Assert.True(engine.IsRunning);
@@ -681,6 +770,75 @@ public class RealEstatesWatchEngineTests
             Assert.Equal([post2], handler.NewPosts);
             var savedBatch = Assert.Single(store.SavedBatches);
             Assert.Equal([post2], savedBatch);
+        }
+        finally
+        {
+            if (engine.IsRunning)
+                await engine.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Timer_OnElapsed_WithoutStore_RetriesOnlyFailedHandlers()
+    {
+        var initialPost = TestData.CreatePost("1");
+        var newPost = TestData.CreatePost("2");
+        var tick1ScheduledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tick2ScheduledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completedTicks = 0;
+
+        var logger = new RecordingLogger
+        {
+            OnLog = (_, message) =>
+            {
+                if (!message.Contains("Next periodic check is scheduled", StringComparison.Ordinal))
+                    return;
+
+                if (Interlocked.Increment(ref completedTicks) == 1)
+                    tick1ScheduledTcs.TrySetResult();
+                else
+                    tick2ScheduledTcs.TrySetResult();
+            }
+        };
+
+        var handlerAvailable = false;
+        var recoveringHandler = new RecordingHandler
+        {
+            OnNewPost = _ =>
+            {
+                if (!handlerAvailable)
+                    throw new RealEstateAdPostsHandlerException("Handler unavailable.");
+            }
+        };
+        var healthyHandler = new RecordingHandler();
+        var engine = CreateEngine(logger: logger);
+        engine.RegisterAdPostsHandler(recoveringHandler);
+        engine.RegisterAdPostsHandler(healthyHandler);
+        engine.RegisterAdsPortal(new StubPortal("Portal", [])
+        {
+            PostsProvider = callCount => callCount switch
+            {
+                1 => [initialPost],
+                2 => [initialPost, newPost],
+                _ => [initialPost]
+            }
+        });
+
+        await engine.StartAsync();
+        try
+        {
+            AdvancePeriodicCheck(engine);
+            await tick1ScheduledTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal([newPost], healthyHandler.NewPosts);
+            Assert.Equal([newPost], recoveringHandler.NewPosts);
+
+            handlerAvailable = true;
+            AdvancePeriodicCheck(engine);
+            await tick2ScheduledTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal([newPost], healthyHandler.NewPosts);
+            Assert.Equal([newPost, newPost], recoveringHandler.NewPosts);
         }
         finally
         {

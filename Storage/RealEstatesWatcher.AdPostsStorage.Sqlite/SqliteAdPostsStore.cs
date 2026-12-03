@@ -94,18 +94,24 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
             throw new RealEstateAdPostsStoreException("SQLite database path must not be null or whitespace.");
         }
 
-        if (string.Equals(settings.DatabasePath.Trim(), ":memory:", StringComparison.OrdinalIgnoreCase))
+        var trimmedPath = settings.DatabasePath.Trim();
+        if (string.Equals(trimmedPath, ":memory:", StringComparison.OrdinalIgnoreCase))
         {
             throw new RealEstateAdPostsStoreException("SQLite ad posts storage requires a database file path. The ':memory:' database does not persist ads.");
         }
 
         try
         {
-            _databasePath = Path.GetFullPath(settings.DatabasePath);
+            _databasePath = Path.GetFullPath(trimmedPath);
         }
         catch (Exception ex)
         {
             throw new RealEstateAdPostsStoreException($"Invalid SQLite database path '{settings.DatabasePath}'.", ex);
+        }
+
+        if (string.IsNullOrEmpty(Path.GetFileName(_databasePath)) || Directory.Exists(_databasePath))
+        {
+            throw new RealEstateAdPostsStoreException($"Invalid SQLite database path '{settings.DatabasePath}'. Path must point to a file, not a directory.");
         }
 
         _connectionString = new SqliteConnectionStringBuilder
@@ -120,6 +126,11 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (Directory.Exists(_databasePath))
+            {
+                throw new RealEstateAdPostsStoreException($"SQLite database path '{_databasePath}' points to a directory.");
+            }
+
             EnsureParentDirectoryExists();
 
             await using var connection = new SqliteConnection(_connectionString);
@@ -169,6 +180,11 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (Directory.Exists(_databasePath))
+            {
+                throw new RealEstateAdPostsStoreException($"SQLite database path '{_databasePath}' points to a directory.");
+            }
+
             EnsureParentDirectoryExists();
 
             await using var connection = new SqliteConnection(_connectionString);
@@ -273,14 +289,26 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
                 }
             }
 
+            var currency = (Currency)reader.GetInt32(4);
+            if (!Enum.IsDefined(currency))
+            {
+                throw new RealEstateAdPostsStoreException($"Stored ad post entry has an invalid currency '{(int)currency}'.");
+            }
+
+            var layout = (Layout)reader.GetInt32(5);
+            if (!Enum.IsDefined(layout))
+            {
+                throw new RealEstateAdPostsStoreException($"Stored ad post entry has an invalid layout '{(int)layout}'.");
+            }
+
             return new RealEstateAdPost
             {
                 AdsPortalName = reader.GetString(0),
                 Title = reader.GetString(1),
                 Text = reader.GetString(2),
                 Price = ParseDecimal(reader.GetString(3)),
-                Currency = (Currency)reader.GetInt32(4),
-                Layout = (Layout)reader.GetInt32(5),
+                Currency = currency,
+                Layout = layout,
                 FloorArea = reader.IsDBNull(6) ? null : ParseDecimal(reader.GetString(6)),
                 AdditionalFees = reader.IsDBNull(7) ? null : ParseDecimal(reader.GetString(7)),
                 PriceComment = reader.IsDBNull(8) ? null : reader.GetString(8),

@@ -11,7 +11,7 @@ public record StorageSettings
     [SettingsKey("provider")]
     public StorageProvider? Provider { get; init; }
 
-    public string? RawProvider { get; init; }
+    internal string? RawProvider { get; init; }
 
     [SettingsKey("path")]
     public string? Path { get; init; }

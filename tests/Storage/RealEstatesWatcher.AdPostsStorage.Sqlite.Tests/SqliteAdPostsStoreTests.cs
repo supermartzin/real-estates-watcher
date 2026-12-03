@@ -185,15 +185,18 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData("NULL", "'valid-portal'", "'1000'", "1", "'https://example.test/ads/1'")]
-    [InlineData("'not-a-valid-uri'", "'valid-portal'", "'1000'", "1", "'https://example.test/ads/2'")]
-    [InlineData("'https://example.test/ads/3'", "'valid-portal'", "'not-a-decimal'", "1", "'https://example.test/ads/3'")]
-    [InlineData("'https://example.test/ads/4'", "'valid-portal'", "'1000'", "NULL", "'https://example.test/ads/4'")]
+    [InlineData("NULL", "'valid-portal'", "'1000'", "1", "1", "'https://example.test/ads/1'")]
+    [InlineData("'not-a-valid-uri'", "'valid-portal'", "'1000'", "1", "1", "'https://example.test/ads/2'")]
+    [InlineData("'https://example.test/ads/3'", "'valid-portal'", "'not-a-decimal'", "1", "1", "'https://example.test/ads/3'")]
+    [InlineData("'https://example.test/ads/4'", "'valid-portal'", "'1000'", "NULL", "1", "'https://example.test/ads/4'")]
+    [InlineData("'https://example.test/ads/5'", "'valid-portal'", "'1000'", "999", "1", "'https://example.test/ads/5'")]
+    [InlineData("'https://example.test/ads/6'", "'valid-portal'", "'1000'", "1", "999", "'https://example.test/ads/6'")]
     public async Task LoadAllAsync_ThrowsStoreException_WhenAdPostsRowIsCorrupted(
         string webUrlSql,
         string portalSql,
         string priceSql,
         string currencySql,
+        string layoutSql,
         string canonicalUrlSql)
     {
         var dbPath = Path.Combine(_directory, $"corrupted-row-{Guid.NewGuid():N}.db");
@@ -229,7 +232,7 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
                     canonical_url, ads_portal_name, title, text, price, currency, layout,
                     address, web_url, first_seen_at_utc
                 ) VALUES (
-                    {canonicalUrlSql}, {portalSql}, 'Title', 'Text', {priceSql}, {currencySql}, 1,
+                    {canonicalUrlSql}, {portalSql}, 'Title', 'Text', {priceSql}, {currencySql}, {layoutSql},
                     'Prague', {webUrlSql}, '2026-11-01T00:00:00.0000000Z'
                 );
                 """;
@@ -239,6 +242,25 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
         var store = CreateStore(dbPath);
 
         await Assert.ThrowsAsync<RealEstateAdPostsStoreException>(() => store.LoadAllAsync());
+    }
+
+    [Fact]
+    public void Constructor_RejectsDirectoryPaths()
+    {
+        Assert.Throws<RealEstateAdPostsStoreException>(() => CreateStore(_directory));
+        Assert.Throws<RealEstateAdPostsStoreException>(() => CreateStore(_directory + Path.DirectorySeparatorChar));
+    }
+
+    [Fact]
+    public async Task SaveNewPostsAsync_TrimsWhitespaceAroundDatabasePath()
+    {
+        var dbPath = Path.Combine(_directory, "trimmed.db");
+        var store = CreateStore($"  {dbPath}  ");
+
+        await store.SaveNewPostsAsync([TestData.CreatePost("trimmed")]);
+
+        Assert.True(File.Exists(dbPath));
+        Assert.Single(await store.LoadAllAsync());
     }
 
     public void Dispose()

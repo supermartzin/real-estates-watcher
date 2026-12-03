@@ -28,13 +28,20 @@ public sealed class JsonFileAdPostsStore : IRealEstateAdPostsStore
             throw new RealEstateAdPostsStoreException("JSON store file path must not be null or whitespace.");
         }
 
+        var trimmedPath = settings.FilePath.Trim();
+
         try
         {
-            _filePath = Path.GetFullPath(settings.FilePath);
+            _filePath = Path.GetFullPath(trimmedPath);
         }
         catch (Exception ex)
         {
             throw new RealEstateAdPostsStoreException($"Invalid JSON store file path '{settings.FilePath}'.", ex);
+        }
+
+        if (string.IsNullOrEmpty(Path.GetFileName(_filePath)) || Directory.Exists(_filePath))
+        {
+            throw new RealEstateAdPostsStoreException($"Invalid JSON store file path '{settings.FilePath}'. Path must point to a file, not a directory.");
         }
     }
 
@@ -43,6 +50,11 @@ public sealed class JsonFileAdPostsStore : IRealEstateAdPostsStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (Directory.Exists(_filePath))
+            {
+                throw new RealEstateAdPostsStoreException($"JSON store path '{_filePath}' points to a directory.");
+            }
+
             if (!File.Exists(_filePath))
             {
                 return [];
@@ -89,6 +101,11 @@ public sealed class JsonFileAdPostsStore : IRealEstateAdPostsStore
         string? tempPath = null;
         try
         {
+            if (Directory.Exists(_filePath))
+            {
+                throw new RealEstateAdPostsStoreException($"JSON store path '{_filePath}' points to a directory.");
+            }
+
             var envelope = File.Exists(_filePath)
                 ? await ReadEnvelopeAsync(cancellationToken).ConfigureAwait(false)
                 : new StoredAdPostsEnvelope { Version = CurrentVersion, Posts = [] };
@@ -220,6 +237,16 @@ public sealed class JsonFileAdPostsStore : IRealEstateAdPostsStore
             || !Uri.TryCreate(dto.WebUrl, UriKind.Absolute, out var webUrl))
         {
             throw new RealEstateAdPostsStoreException("Stored ad post entry is missing required fields or has an invalid WebUrl.");
+        }
+
+        if (!Enum.IsDefined(dto.Currency))
+        {
+            throw new RealEstateAdPostsStoreException($"Stored ad post entry has an invalid Currency '{dto.Currency}'.");
+        }
+
+        if (!Enum.IsDefined(dto.Layout))
+        {
+            throw new RealEstateAdPostsStoreException($"Stored ad post entry has an invalid Layout '{dto.Layout}'.");
         }
 
         Uri? imageUrl = null;

@@ -137,8 +137,7 @@ public sealed class WatcherConfiguration
     private static StorageSettings LoadStorageSettings(IConfiguration configuration)
     {
         var rawProvider = configuration.GetValue<string?>(Attributes.GetSettingsKey<StorageSettings>(nameof(StorageSettings.Provider)));
-        StorageProvider? provider = Enum.TryParse<StorageProvider>(rawProvider?.Trim(), ignoreCase: true, out var parsed)
-            && Enum.IsDefined(parsed)
+        StorageProvider? provider = TryParseStorageProvider(rawProvider, out var parsed)
             ? parsed
             : null;
 
@@ -149,5 +148,16 @@ public sealed class WatcherConfiguration
             RawProvider = rawProvider,
             Path = configuration.GetValue<string?>(Attributes.GetSettingsKey<StorageSettings>(nameof(StorageSettings.Path)))
         };
+    }
+
+    internal static bool TryParseStorageProvider(string? value, out StorageProvider provider)
+    {
+        provider = default;
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+
+        var trimmed = value.Trim();
+        return Enum.GetNames<StorageProvider>().Any(name => string.Equals(name, trimmed, StringComparison.OrdinalIgnoreCase))
+            && Enum.TryParse(trimmed, ignoreCase: true, out provider);
     }
 }
