@@ -83,7 +83,6 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
 
     private readonly string _databasePath;
     private readonly string _connectionString;
-    private readonly bool _isInMemory;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public SqliteAdPostsStore(SqliteAdPostsStoreSettings settings)
@@ -95,23 +94,18 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
             throw new RealEstateAdPostsStoreException("SQLite database path must not be null or whitespace.");
         }
 
-        var trimmedPath = settings.DatabasePath.Trim();
-        _isInMemory = string.Equals(trimmedPath, ":memory:", StringComparison.OrdinalIgnoreCase);
-
-        if (_isInMemory)
+        if (string.Equals(settings.DatabasePath.Trim(), ":memory:", StringComparison.OrdinalIgnoreCase))
         {
-            _databasePath = ":memory:";
+            throw new RealEstateAdPostsStoreException("SQLite ad posts storage requires a database file path. The ':memory:' database does not persist ads.");
         }
-        else
+
+        try
         {
-            try
-            {
-                _databasePath = Path.GetFullPath(settings.DatabasePath);
-            }
-            catch (Exception ex)
-            {
-                throw new RealEstateAdPostsStoreException($"Invalid SQLite database path '{settings.DatabasePath}'.", ex);
-            }
+            _databasePath = Path.GetFullPath(settings.DatabasePath);
+        }
+        catch (Exception ex)
+        {
+            throw new RealEstateAdPostsStoreException($"Invalid SQLite database path '{settings.DatabasePath}'.", ex);
         }
 
         _connectionString = new SqliteConnectionStringBuilder
@@ -245,11 +239,6 @@ public sealed class SqliteAdPostsStore : IRealEstateAdPostsStore
 
     private void EnsureParentDirectoryExists()
     {
-        if (_isInMemory)
-        {
-            return;
-        }
-
         var directory = Path.GetDirectoryName(_databasePath);
         if (!string.IsNullOrEmpty(directory))
         {

@@ -18,12 +18,16 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
     private readonly ISet<IRealEstateAdPostsHandler> _handlers = new HashSet<IRealEstateAdPostsHandler>();
     private readonly ISet<IRealEstateAdPostsFilter> _filters = new HashSet<IRealEstateAdPostsFilter>();
     private readonly ISet<RealEstateAdPost> _posts = new HashSet<RealEstateAdPost>();
+    private readonly Dictionary<RealEstateAdPost, HashSet<IRealEstateAdPostsHandler>> _pendingDeliveries = new();
+    private readonly List<RealEstateAdPost> _postsPendingSave = new();
     private readonly WatchEngineSettings _settings = settings ?? throw new ArgumentNullException(nameof(settings));
     private readonly IRealEstateAdPostsStore? _adPostsStore = adPostsStore;
+    private readonly SemaphoreSlim _checkGate = new(1, 1);
+    private readonly object _timerLock = new();
 
-    private Timer? _timer;
+    private volatile Timer? _timer;
 
-    public bool IsRunning { get; private set; }
+    public bool IsRunning => _timer is not null;
 
     public void RegisterAdsPortal(IRealEstateAdsPortal adsPortal)
     {
@@ -77,6 +81,23 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
     {
         if (IsRunning)
             throw new RealEstatesWatchEngineException("Watcher is already running.");
+
+        // A stopped check can still finish updating the retry queues before startup begins.
+        await _checkGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await StartCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _checkGate.Release();
+        }
+    }
+
+    private async Task StartCoreAsync()
+    {
+        if (IsRunning)
+            throw new RealEstatesWatchEngineException("Watcher is already running.");
         if (_adsPortals.Count is 0)
             throw new RealEstatesWatchEngineException("No Ads portals registered for watching.");
         if (_handlers.Count is 0)
@@ -119,8 +140,6 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
             
             StartTimer(checkInterval);
             
-            IsRunning = true;
-            
             return;
         }
 
@@ -154,13 +173,11 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
             {
                 var knownPosts = new HashSet<RealEstateAdPost>(_posts);
                 knownPosts.UnionWith(loadedPosts);
-                var newPosts = posts.Where(knownPosts.Add).ToList();
+                var deliveredPosts = await DeliverPendingPostsAsync(posts.Where(post => !knownPosts.Contains(post))).ConfigureAwait(false);
 
-                await NotifyNewPostsAsync(newPosts).ConfigureAwait(false);
-
-                if (_adPostsStore is not null && newPosts.Count > 0)
+                if (_adPostsStore is not null && deliveredPosts.Count > 0)
                 {
-                    await _adPostsStore.SaveNewPostsAsync(newPosts).ConfigureAwait(false);
+                    await _adPostsStore.SaveNewPostsAsync(deliveredPosts).ConfigureAwait(false);
                 }
 
                 foreach (var post in loadedPosts)
@@ -168,12 +185,12 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
                     _posts.Add(post);
                 }
 
-                foreach (var post in newPosts)
+                foreach (var post in deliveredPosts)
                 {
                     _posts.Add(post);
                 }
 
-                logger?.LogDebug("Warm start completed - found {NewPostsCount} unseen Ad post(s).", newPosts.Count);
+                logger?.LogDebug("Warm start completed - delivered {DeliveredPostsCount} unseen Ad post(s).", deliveredPosts.Count);
             }
             else
             {
@@ -219,8 +236,6 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
         StartTimer(CalculateIntervalForNextCheckTime(out var nextCheckTime));
 
-        IsRunning = true;
-
         logger?.LogInformation(
             "Real estates Watcher has been started with initial ads check and periodic checking interval of " +
             "{CheckInterval} minute(s), next check scheduled at {NextCheckTime}.",
@@ -229,43 +244,46 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
     public Task StopAsync()
     {
-        if (!IsRunning)
-            throw new RealEstatesWatchEngineException("Watcher is not running.");
-
-        StopAndDisposeTimer();
-
-        IsRunning = false;
+        lock (_timerLock)
+        {
+            var timer = _timer ?? throw new RealEstatesWatchEngineException("Watcher is not running.");
+            _timer = null;
+            DisposeTimer(timer);
+        }
 
         logger?.LogInformation("Real estates Watcher has been stopped.");
         logger?.LogInformation("------------------------------------------------");
-
         return Task.CompletedTask;
     }
 
-    private void StartTimer(double millisecondsInterval)
+    private bool StartTimer(double millisecondsInterval, Timer? elapsedTimer = null)
     {
-        if (_timer is not null)
-            StopAndDisposeTimer();
-
-        // start periodic checking timer
-        _timer = new Timer
+        lock (_timerLock)
         {
-            AutoReset = false,
-            Interval = millisecondsInterval
-        };
-        _timer.Elapsed += Timer_OnElapsed;
-        _timer.Start();
+            var previousTimer = _timer;
+            if (elapsedTimer is not null && !ReferenceEquals(elapsedTimer, previousTimer))
+                return false;
+
+            var timer = new Timer
+            {
+                AutoReset = false,
+                Interval = millisecondsInterval
+            };
+            timer.Elapsed += Timer_OnElapsed;
+            timer.Start();
+            _timer = timer;
+
+            if (previousTimer is not null)
+                DisposeTimer(previousTimer);
+
+            return true;
+        }
     }
 
-    private void StopAndDisposeTimer()
+    private void DisposeTimer(Timer timer)
     {
-        if (_timer is null)
-            return;
-
-        _timer.Stop();
-        _timer.Dispose();
-        _timer.Elapsed -= Timer_OnElapsed;
-        _timer = null;
+        timer.Elapsed -= Timer_OnElapsed;
+        timer.Dispose();
     }
 
     private double CalculateIntervalForNextCheckTime(out DateTime nextCheckTime)
@@ -300,85 +318,139 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
     private async void Timer_OnElapsed(object? sender, ElapsedEventArgs e)
     {
-        logger?.LogInformation("Periodic check started.");
-
+        await _checkGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            // get posts snapshot from portals
-            var allPosts = await GetCurrentAdsPortalsSnapshot().ConfigureAwait(false);
+            if (sender is not Timer elapsedTimer || !ReferenceEquals(elapsedTimer, _timer))
+                return;
 
-            // run posts through filters
-            allPosts = _filters.Aggregate(allPosts, (current, filter) => filter.Filter(current).ToList());
-
-            // add to collection of processed posts and filter out new ones
-            var newPosts = allPosts.Where(_posts.Add).ToList();
-
-            // notify
-            await NotifyNewPostsAsync(newPosts).ConfigureAwait(false);
-
-            if (_adPostsStore is not null && newPosts.Count > 0)
+            try
             {
-                try
-                {
-                    await _adPostsStore.SaveNewPostsAsync(newPosts).ConfigureAwait(false);
-                }
-                catch (RealEstateAdPostsStoreException reapsEx)
-                {
-                    logger?.LogError(reapsEx, "Error saving new Ad posts to store: {ExceptionMessage}", reapsEx.Message);
-                }
+                await CheckAdsAsync().ConfigureAwait(false);
             }
-
-            logger?.LogInformation("Periodic check finished - found {Count} new ads.", newPosts.Count);
+            finally
+            {
+                var interval = CalculateIntervalForNextCheckTime(out var nextCheckTime);
+                if (StartTimer(interval, elapsedTimer))
+                    logger?.LogDebug("Next periodic check is scheduled at {NextCheckTime}.", nextCheckTime);
+            }
         }
         finally
         {
-            StopAndDisposeTimer();
-            StartTimer(CalculateIntervalForNextCheckTime(out var nextCheckTime));
-
-            logger?.LogDebug("Next periodic check is scheduled at {NextCheckTime}.", nextCheckTime);
+            _checkGate.Release();
         }
     }
 
-    private Task NotifyNewPostsAsync(IList<RealEstateAdPost> newPosts) => newPosts.Count switch
+    private async Task CheckAdsAsync()
     {
-        1 => NotifyHandlers(newPosts[0]),
-        > 1 => NotifyHandlers(newPosts),
-        _ => Task.CompletedTask
-    };
+        logger?.LogInformation("Periodic check started.");
 
-    private async Task NotifyHandlers(RealEstateAdPost adPost)
-    {
-        foreach (var handler in _handlers)
+        var allPosts = await GetCurrentAdsPortalsSnapshot().ConfigureAwait(false);
+        allPosts = _filters.Aggregate(allPosts, (current, filter) => filter.Filter(current).ToList());
+
+        var newPosts = _adPostsStore is null
+            ? allPosts.Where(_posts.Add).ToList()
+            : await DeliverPendingPostsAsync(allPosts.Where(post => !_posts.Contains(post))).ConfigureAwait(false);
+
+        if (_adPostsStore is null)
         {
-            if (!handler.IsEnabled)
-                continue;
+            await NotifyNewPostsAsync(newPosts).ConfigureAwait(false);
+        }
+        else
+        {
+            _posts.UnionWith(newPosts);
+            _postsPendingSave.AddRange(newPosts);
+            await SavePendingPostsAsync(_adPostsStore).ConfigureAwait(false);
+        }
 
-            try
-            {
-                await handler.HandleNewRealEstateAdPostAsync(adPost).ConfigureAwait(false);
-            }
-            catch (RealEstateAdPostsHandlerException reaphEx)
-            {
-                logger?.LogError(reaphEx, "Error notifying Ad posts Handler '{HandlerName}': {ExceptionMessage}", handler.GetType().FullName, reaphEx.Message);
-            }
+        logger?.LogInformation("Periodic check finished - processed {Count} ads.", newPosts.Count);
+    }
+
+    private async Task SavePendingPostsAsync(IRealEstateAdPostsStore store)
+    {
+        if (_postsPendingSave.Count == 0)
+            return;
+
+        try
+        {
+            await store.SaveNewPostsAsync(_postsPendingSave.ToArray()).ConfigureAwait(false);
+            _postsPendingSave.Clear();
+        }
+        catch (RealEstateAdPostsStoreException reapsEx)
+        {
+            logger?.LogError(reapsEx, "Error saving new Ad posts to store: {ExceptionMessage}", reapsEx.Message);
         }
     }
 
-    private async Task NotifyHandlers(IList<RealEstateAdPost> adPosts)
+    private async Task<List<RealEstateAdPost>> DeliverPendingPostsAsync(IEnumerable<RealEstateAdPost> newPosts)
     {
-        foreach (var handler in _handlers)
+        foreach (var post in newPosts)
         {
-            if (!handler.IsEnabled)
+            if (!_pendingDeliveries.ContainsKey(post))
+            {
+                _pendingDeliveries.Add(post, _handlers.Where(handler => handler.IsEnabled).ToHashSet());
+            }
+        }
+
+        if (_pendingDeliveries.Count == 0)
+            return [];
+
+        foreach (var handler in _handlers.Where(handler => handler.IsEnabled))
+        {
+            var pendingPosts = _pendingDeliveries
+                .Where(entry => entry.Value.Contains(handler))
+                .Select(entry => entry.Key)
+                .ToList();
+            if (!await TryNotifyHandlerAsync(handler, pendingPosts).ConfigureAwait(false))
                 continue;
 
-            try
+            foreach (var post in pendingPosts)
             {
+                _pendingDeliveries[post].Remove(handler);
+            }
+        }
+
+        var deliveredPosts = _pendingDeliveries
+            .Where(entry => entry.Value.Count == 0)
+            .Select(entry => entry.Key)
+            .ToList();
+        foreach (var post in deliveredPosts)
+        {
+            _pendingDeliveries.Remove(post);
+        }
+
+        return deliveredPosts;
+    }
+
+    private async Task NotifyNewPostsAsync(IList<RealEstateAdPost> newPosts)
+    {
+        if (newPosts.Count == 0)
+            return;
+
+        foreach (var handler in _handlers.Where(handler => handler.IsEnabled))
+        {
+            await TryNotifyHandlerAsync(handler, newPosts).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<bool> TryNotifyHandlerAsync(IRealEstateAdPostsHandler handler, IList<RealEstateAdPost> adPosts)
+    {
+        if (adPosts.Count == 0)
+            return true;
+
+        try
+        {
+            if (adPosts.Count == 1)
+                await handler.HandleNewRealEstateAdPostAsync(adPosts[0]).ConfigureAwait(false);
+            else
                 await handler.HandleNewRealEstatesAdPostsAsync(adPosts).ConfigureAwait(false);
-            }
-            catch (RealEstateAdPostsHandlerException reaphEx)
-            {
-                logger?.LogError(reaphEx, "Error notifying Ad posts Handler '{HandlerName}': {ExceptionMessage}", handler.GetType().FullName, reaphEx.Message);
-            }
+
+            return true;
+        }
+        catch (RealEstateAdPostsHandlerException reaphEx)
+        {
+            logger?.LogError(reaphEx, "Error notifying Ad posts Handler '{HandlerName}': {ExceptionMessage}", handler.GetType().FullName, reaphEx.Message);
+            return false;
         }
     }
 

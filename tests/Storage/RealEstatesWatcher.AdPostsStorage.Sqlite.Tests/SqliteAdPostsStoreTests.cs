@@ -11,6 +11,16 @@ public sealed class SqliteAdPostsStoreTests : IDisposable
 
     public SqliteAdPostsStoreTests() => Directory.CreateDirectory(_directory);
 
+    [Theory]
+    [InlineData(":memory:")]
+    [InlineData(" :MEMORY: ")]
+    public void Constructor_RejectsInMemoryDatabases(string path)
+    {
+        var exception = Assert.Throws<RealEstateAdPostsStoreException>(() => CreateStore(path));
+
+        Assert.Contains(":memory:", exception.Message);
+    }
+
     [Fact]
     public async Task LoadAllAsync_CreatesSchemaAndReturnsEmpty_WhenDatabaseIsNew()
     {
