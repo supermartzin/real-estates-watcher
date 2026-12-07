@@ -19,12 +19,11 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
     private readonly ISet<IRealEstateAdPostsFilter> _filters = new HashSet<IRealEstateAdPostsFilter>();
     private readonly ISet<RealEstateAdPost> _posts = new HashSet<RealEstateAdPost>();
     private readonly Dictionary<RealEstateAdPost, HashSet<IRealEstateAdPostsHandler>> _pendingDeliveries = new();
-    private readonly List<RealEstateAdPost> _postsPendingSave = new();
+    private readonly List<RealEstateAdPost> _postsPendingSave = [];
     private readonly WatchEngineSettings _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-    private readonly IRealEstateAdPostsStore? _adPostsStore = adPostsStore;
     private readonly SemaphoreSlim _checkGate = new(1, 1);
     private readonly AsyncLocal<bool> _isInsideCheck = new();
-    private readonly object _timerLock = new();
+    private readonly Lock _timerLock = new();
 
     private volatile Timer? _timer;
 
@@ -101,7 +100,7 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
         var loadedPosts = await LoadPersistedPostsAsync().ConfigureAwait(false);
         var isWarmStart = loadedPosts.Count > 0 || _posts.Count > 0;
-        if (_adPostsStore is not null)
+        if (adPostsStore is not null)
         {
             logger?.LogDebug("Loaded {LoadedPostsCount} persisted Ad post(s) from store (warm start: {IsWarmStart}).", loadedPosts.Count, isWarmStart);
         }
@@ -157,12 +156,12 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
     private async Task<IReadOnlyCollection<RealEstateAdPost>> LoadPersistedPostsAsync()
     {
-        if (_adPostsStore is null)
+        if (adPostsStore is null)
             return [];
 
         try
         {
-            return await _adPostsStore.LoadAllAsync().ConfigureAwait(false);
+            return await adPostsStore.LoadAllAsync().ConfigureAwait(false);
         }
         catch (RealEstateAdPostsStoreException reapsEx)
         {
@@ -214,7 +213,7 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
         _posts.UnionWith(loadedPosts);
         _posts.UnionWith(deliveredPosts);
 
-        if (_adPostsStore is not null)
+        if (adPostsStore is not null)
         {
             _postsPendingSave.AddRange(deliveredPosts);
             await FlushPendingPostsOrThrowAsync().ConfigureAwait(false);
@@ -237,7 +236,7 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
         _posts.UnionWith(posts);
 
-        if (_adPostsStore is not null)
+        if (adPostsStore is not null)
         {
             _postsPendingSave.AddRange(posts);
             await FlushPendingPostsOrThrowAsync().ConfigureAwait(false);
@@ -246,12 +245,12 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
 
     private async Task FlushPendingPostsOrThrowAsync()
     {
-        if (_adPostsStore is null || _postsPendingSave.Count == 0)
+        if (adPostsStore is null || _postsPendingSave.Count == 0)
             return;
 
         try
         {
-            await _adPostsStore.SaveNewPostsAsync(_postsPendingSave.ToArray()).ConfigureAwait(false);
+            await adPostsStore.SaveNewPostsAsync(_postsPendingSave.ToArray()).ConfigureAwait(false);
             _postsPendingSave.Clear();
         }
         catch (RealEstateAdPostsStoreException reapsEx)
@@ -274,8 +273,8 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
             await _checkGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (_adPostsStore is not null)
-                    await SavePendingPostsAsync(_adPostsStore).ConfigureAwait(false);
+                if (adPostsStore is not null)
+                    await SavePendingPostsAsync(adPostsStore).ConfigureAwait(false);
             }
             finally
             {
@@ -393,10 +392,10 @@ public class RealEstatesWatchEngine(WatchEngineSettings settings,
         var newPosts = await DeliverPendingPostsAsync(allPosts.Where(post => !_posts.Contains(post))).ConfigureAwait(false);
         _posts.UnionWith(newPosts);
 
-        if (_adPostsStore is not null)
+        if (adPostsStore is not null)
         {
             _postsPendingSave.AddRange(newPosts);
-            await SavePendingPostsAsync(_adPostsStore).ConfigureAwait(false);
+            await SavePendingPostsAsync(adPostsStore).ConfigureAwait(false);
         }
 
         logger?.LogInformation("Periodic check finished - processed {Count} ads.", newPosts.Count);
