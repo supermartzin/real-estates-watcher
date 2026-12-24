@@ -976,6 +976,33 @@ select:focus {
   font-weight: 600;
 }
 
+.field-error {
+  font-size: 11.5px;
+  color: var(--danger-text);
+  min-height: 0;
+}
+
+input.input-invalid,
+select.input-invalid {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.18);
+}
+
+.portal-editor-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.portal-editor-item .field-error {
+  padding-left: 28px;
+}
+
+.config-save-hint-error {
+  color: var(--danger-text) !important;
+  font-weight: 600;
+}
+
 .field-checkbox {
   flex-direction: row;
   align-items: center;
@@ -1067,27 +1094,170 @@ select:focus {
   cursor: pointer;
 }
 
+.log-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 .log-console {
   background: var(--console-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px;
+  padding: 6px 0;
   font-family: var(--mono);
   font-size: 12px;
-  height: 520px;
+  height: 540px;
   overflow-y: auto;
+}
+
+.log-console.hide-source .log-source {
+  display: none;
+}
+
+.log-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 12px;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--divider-subtle);
+  line-height: 1.5;
+  transition: background 0.1s;
+}
+
+.log-row:hover {
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.log-row.log-row-ERROR,
+.log-row.log-row-FATAL {
+  border-left-color: var(--danger);
+  background: rgba(239, 68, 68, 0.07);
+}
+
+.log-row.log-row-WARN {
+  border-left-color: var(--warn);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.log-row.log-row-milestone {
+  border-left-color: var(--primary);
+  background: rgba(59, 130, 246, 0.09);
+}
+
+.log-row.log-row-continuation {
+  padding-top: 1px;
+  padding-bottom: 1px;
+  border-bottom: none;
+  border-left-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.04);
+}
+
+.log-time {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding-top: 1px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.log-lvl {
+  display: inline-block;
+  min-width: 48px;
+  text-align: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.log-lvl-DEBUG {
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--log-debug);
+}
+.log-lvl-INFO {
+  background: rgba(59, 130, 246, 0.16);
+  color: var(--primary-soft-text);
+}
+.log-lvl-WARN {
+  background: var(--warn-bg);
+  color: var(--log-warn);
+}
+.log-lvl-ERROR,
+.log-lvl-FATAL {
+  background: var(--danger-bg);
+  color: var(--log-error);
+}
+
+.log-source {
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 11px;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.log-msg {
+  flex: 1;
+  min-width: 0;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.log-line {
-  padding: 2px 0;
+.log-msg-DEBUG { color: var(--log-debug); }
+.log-msg-INFO { color: var(--log-info); }
+.log-msg-WARN { color: var(--log-warn); }
+.log-msg-ERROR,
+.log-msg-FATAL { color: var(--log-error); }
+
+.log-continuation-text {
+  padding-left: 62px;
+  color: var(--log-debug);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11.5px;
 }
-.log-DEBUG { color: var(--log-debug); }
-.log-INFO { color: var(--log-info); }
-.log-WARN { color: var(--log-warn); }
-.log-ERROR,
-.log-FATAL { color: var(--log-error); }
+
+.log-hl-portal {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.16);
+  color: var(--primary-soft-text);
+  font-weight: 700;
+}
+
+.log-hl-count {
+  color: var(--price-text);
+  font-weight: 700;
+}
+
+.log-hl-duration {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.log-hl-url {
+  color: var(--countdown-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.log-hl-divider {
+  color: var(--muted);
+  opacity: 0.4;
+}
 
 .empty-state {
   padding: 20px;

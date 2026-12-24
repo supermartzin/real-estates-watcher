@@ -520,11 +520,14 @@ function renderPortalRows(portals) {
   list.innerHTML = portals
     .map(
       (p, idx) => `
-      <div class="portal-editor-row" data-idx="${idx}">
-        <input type="checkbox" class="portal-enabled" ${p.enabled !== false ? 'checked' : ''} title="Enable or comment out portal" />
-        <span class="pill pill-muted">${escapeHtml(p.portalName || 'Portal')}</span>
-        <input type="text" class="portal-url" value="${escapeHtml(p.url)}" placeholder="https://..." />
-        <button type="button" class="btn btn-ghost btn-sm portal-remove">Remove</button>
+      <div class="portal-editor-item" data-idx="${idx}">
+        <div class="portal-editor-row">
+          <input type="checkbox" class="portal-enabled" ${p.enabled !== false ? 'checked' : ''} title="Enable or comment out portal" />
+          <span class="pill pill-muted portal-badge">${escapeHtml(p.portalName || 'Portal')}</span>
+          <input type="text" class="portal-url" value="${escapeHtml(p.url)}" placeholder="https://..." />
+          <button type="button" class="btn btn-ghost btn-sm portal-remove">Remove</button>
+        </div>
+        <span class="field-error portal-error hidden"></span>
       </div>
     `
     )
@@ -532,7 +535,8 @@ function renderPortalRows(portals) {
 
   list.querySelectorAll('.portal-remove').forEach((btn) => {
     btn.addEventListener('click', () => {
-      btn.closest('.portal-editor-row').remove();
+      btn.closest('.portal-editor-item').remove();
+      validateConfigForm();
     });
   });
 }
@@ -704,18 +708,195 @@ function renderConfigForm() {
 
   $('btnAddPortal').addEventListener('click', () => {
     const list = $('portalEditorList');
-    const row = document.createElement('div');
-    row.className = 'portal-editor-row';
-    row.innerHTML = `
-      <input type="checkbox" class="portal-enabled" checked />
-      <span class="pill pill-muted">New</span>
-      <input type="text" class="portal-url" value="" placeholder="https://www.sreality.cz/..." />
-      <button type="button" class="btn btn-ghost btn-sm portal-remove">Remove</button>
+    const item = document.createElement('div');
+    item.className = 'portal-editor-item';
+    item.innerHTML = `
+      <div class="portal-editor-row">
+        <input type="checkbox" class="portal-enabled" checked />
+        <span class="pill pill-muted portal-badge">New</span>
+        <input type="text" class="portal-url" value="" placeholder="https://www.sreality.cz/..." />
+        <button type="button" class="btn btn-ghost btn-sm portal-remove">Remove</button>
+      </div>
+      <span class="field-error portal-error hidden"></span>
     `;
-    row.querySelector('.portal-remove').addEventListener('click', () => row.remove());
-    list.appendChild(row);
-    row.querySelector('.portal-url').focus();
+    item.querySelector('.portal-remove').addEventListener('click', () => {
+      item.remove();
+      validateConfigForm();
+    });
+    list.appendChild(item);
+    item.querySelector('.portal-url').focus();
+    validateConfigForm();
   });
+
+  // Wire real-time validation across all configuration inputs
+  form.addEventListener('input', validateConfigForm);
+  form.addEventListener('change', validateConfigForm);
+  validateConfigForm();
+}
+
+function setFieldError(inputEl, message) {
+  if (!inputEl) return;
+  const field = inputEl.closest('.field');
+  if (!field) return;
+  let errEl = field.querySelector('.field-error');
+  if (!errEl) {
+    errEl = document.createElement('span');
+    errEl.className = 'field-error';
+    field.appendChild(errEl);
+  }
+  if (message) {
+    inputEl.classList.add('input-invalid');
+    inputEl.setAttribute('aria-invalid', 'true');
+    errEl.textContent = message;
+    errEl.classList.remove('hidden');
+  } else {
+    inputEl.classList.remove('input-invalid');
+    inputEl.removeAttribute('aria-invalid');
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+}
+
+function validateConfigForm() {
+  const form = $('configForm');
+  if (!form || !state.config) return true;
+
+  let errorCount = 0;
+  const check = (id, message) => {
+    setFieldError($(id), message);
+    if (message) errorCount += 1;
+  };
+
+  // [general]
+  const rawInterval = $('cfg_interval')?.value.trim() ?? '';
+  const intervalNum = Number(rawInterval);
+  if (!rawInterval || !Number.isInteger(intervalNum) || intervalNum < 1) {
+    check('cfg_interval', 'Must be a whole number of at least 1 minute.');
+  } else {
+    check('cfg_interval', '');
+  }
+
+  const startAt = $('cfg_start_at')?.value.trim() ?? '';
+  if (startAt && !/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(startAt)) {
+    check('cfg_start_at', 'Use 24h HH:mm:ss format (e.g. 08:30:00) or leave blank.');
+  } else {
+    check('cfg_start_at', '');
+  }
+
+  // [portals]
+  document.querySelectorAll('#portalEditorList .portal-editor-item').forEach((item) => {
+    const urlInput = item.querySelector('.portal-url');
+    const errEl = item.querySelector('.portal-error');
+    const val = urlInput.value.trim();
+    let msg = '';
+    if (val) {
+      try {
+        const parsed = new URL(val);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          msg = 'URL must start with http:// or https://.';
+        }
+      } catch {
+        msg = 'Enter a valid URL starting with http:// or https://.';
+      }
+    }
+    if (msg) {
+      errorCount += 1;
+      urlInput.classList.add('input-invalid');
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    } else {
+      urlInput.classList.remove('input-invalid');
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
+  });
+
+  // [basic]
+  const basicEnabled = Boolean($('cfg_basic_enabled')?.checked);
+  const pMinRaw = $('cfg_price_min')?.value.trim() ?? '';
+  const pMaxRaw = $('cfg_price_max')?.value.trim() ?? '';
+  const pMin = pMinRaw === '' ? null : Number(pMinRaw);
+  const pMax = pMaxRaw === '' ? null : Number(pMaxRaw);
+  check('cfg_price_min', basicEnabled && pMin !== null && pMin < 0 ? 'Must be >= 0.' : '');
+  check(
+    'cfg_price_max',
+    basicEnabled && pMax !== null && pMax < 0
+      ? 'Must be >= 0.'
+      : basicEnabled && pMin !== null && pMax !== null && pMax < pMin
+        ? 'Max price must be >= Min price.'
+        : ''
+  );
+
+  const aMinRaw = $('cfg_area_min')?.value.trim() ?? '';
+  const aMaxRaw = $('cfg_area_max')?.value.trim() ?? '';
+  const aMin = aMinRaw === '' ? null : Number(aMinRaw);
+  const aMax = aMaxRaw === '' ? null : Number(aMaxRaw);
+  check('cfg_area_min', basicEnabled && aMin !== null && aMin < 0 ? 'Must be >= 0.' : '');
+  check(
+    'cfg_area_max',
+    basicEnabled && aMax !== null && aMax < 0
+      ? 'Must be >= 0.'
+      : basicEnabled && aMin !== null && aMax !== null && aMax < aMin
+        ? 'Max floor area must be >= Min floor area.'
+        : ''
+  );
+
+  // [storage]
+  const storageEnabled = Boolean($('cfg_storage_enabled')?.checked);
+  const storagePath = $('cfg_storage_path')?.value.trim() ?? '';
+  check('cfg_storage_path', storageEnabled && !storagePath ? 'Storage path is required when enabled.' : '');
+
+  // [file]
+  const fileEnabled = Boolean($('cfg_file_enabled')?.checked);
+  const fileMain = $('cfg_file_main')?.value.trim() ?? '';
+  const fileSep = Boolean($('cfg_file_sep')?.checked);
+  const fileNew = $('cfg_file_new')?.value.trim() ?? '';
+  check('cfg_file_main', fileEnabled && !fileMain ? 'Main file path is required when file output is enabled.' : '');
+  check('cfg_file_new', fileEnabled && fileSep && !fileNew ? 'New posts path is required when separate file is enabled.' : '');
+
+  // [email]
+  const emailEnabled = Boolean($('cfg_email_enabled')?.checked);
+  const emailFrom = $('cfg_email_from')?.value.trim() ?? '';
+  const emailTo = $('cfg_email_to')?.value.trim() ?? '';
+  const emailHost = $('cfg_email_host')?.value.trim() ?? '';
+  const emailPortRaw = $('cfg_email_port')?.value.trim() ?? '';
+  const emailPort = emailPortRaw === '' ? null : Number(emailPortRaw);
+  check('cfg_email_from', emailEnabled && !emailFrom ? 'Sender email is required when email is enabled.' : '');
+  check('cfg_email_to', emailEnabled && !emailTo ? 'At least one recipient is required when email is enabled.' : '');
+  check('cfg_email_host', emailEnabled && !emailHost ? 'SMTP host is required when email is enabled.' : '');
+  check(
+    'cfg_email_port',
+    emailEnabled && emailPort !== null && (!Number.isInteger(emailPort) || emailPort < 1 || emailPort > 65535)
+      ? 'SMTP port must be between 1 and 65535.'
+      : ''
+  );
+
+  // [nodejs]
+  const nodeEnabled = Boolean($('cfg_nodejs_enabled')?.checked);
+  const nodeScript = $('cfg_nodejs_script')?.value.trim() ?? '';
+  const nodeTimeoutRaw = $('cfg_nodejs_timeout')?.value.trim() ?? '';
+  const nodeTimeout = nodeTimeoutRaw === '' ? null : Number(nodeTimeoutRaw);
+  check('cfg_nodejs_script', nodeEnabled && !nodeScript ? 'Script path is required when scraper is enabled.' : '');
+  check(
+    'cfg_nodejs_timeout',
+    nodeEnabled && (nodeTimeout === null || !Number.isFinite(nodeTimeout) || nodeTimeout < 0)
+      ? 'Timeout must be a number >= 0 (0 = no timeout).'
+      : ''
+  );
+
+  const hint = $('configSaveHint');
+  const hasErrors = errorCount > 0;
+  $('btnSaveConfig').disabled = hasErrors;
+  $('btnSaveAndRestart').disabled = hasErrors;
+  if (hasErrors) {
+    hint.textContent = `Fix ${errorCount} validation ${errorCount === 1 ? 'error' : 'errors'} before saving.`;
+    hint.classList.add('config-save-hint-error');
+  } else {
+    hint.textContent = 'Changes are written directly to the instance INI file.';
+    hint.classList.remove('config-save-hint-error');
+  }
+
+  return !hasErrors;
 }
 
 function collectConfigFromForm() {
@@ -798,6 +979,12 @@ function collectConfigFromForm() {
 
 async function saveConfig(restart = false) {
   if (!state.selectedId) return;
+  if (!validateConfigForm()) {
+    const firstInvalid = document.querySelector('#configForm .input-invalid');
+    firstInvalid?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    firstInvalid?.focus();
+    return;
+  }
   try {
     const payload = collectConfigFromForm();
     const res = await api(
@@ -840,16 +1027,128 @@ function logMatchesFilter(log) {
   return true;
 }
 
+const NLOG_DISPLAY_RE = /^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+\[([A-Z]+)\]\s+>\s+\(([^)]*)\):\s*(.*)$/;
+
+function shortenCallsite(callsite) {
+  if (!callsite) return '';
+  const noLine = callsite.replace(/:\d+$/, '');
+  const parts = noLine.split('.');
+  if (parts.length >= 2) {
+    return `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
+  }
+  return noLine;
+}
+
+function formatLogTime(rawTs, fallbackIso) {
+  if (rawTs) {
+    const timePart = rawTs.split(/\s+/)[1] || rawTs;
+    return timePart.slice(0, 12);
+  }
+  if (!fallbackIso) return '';
+  const d = new Date(fallbackIso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toTimeString().slice(0, 8);
+}
+
+function highlightLogMessage(message) {
+  if (/^-{8,}$/.test(message.trim())) {
+    return `<span class="log-hl-divider">${escapeHtml(message)}</span>`;
+  }
+
+  let html = escapeHtml(message);
+
+  // Clickable URLs
+  html = html.replace(
+    /(https?:\/\/[^\s\]'"]+)/g,
+    '<a class="log-hl-url" href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
+  );
+
+  // Portal names like "(Sreality.cz):" or "&#39;Sreality.cz&#39;"
+  html = html.replace(
+    /^(\()([^)]+)(\):)/,
+    '<span class="log-hl-portal">$2</span>'
+  );
+  html = html.replace(
+    /(Ads portal |from |Handler )&#39;([^&]+)&#39;/g,
+    '$1<span class="log-hl-portal">$2</span>'
+  );
+
+  // Ad counts (e.g. "Parsed 20 ads", "processed 2 ads", "initial 35 post(s)", "Filtered 12 post(s)")
+  html = html.replace(
+    /\b(Parsed|processed|Downloaded initial|Filtered|delivered)\s+(\d+)(\s+(?:ads|unseen Ad post\(s\)|post\(s\)))/gi,
+    '$1 <span class="log-hl-count">$2</span>$3'
+  );
+
+  // Durations like "in 0.0565611 s." or "of 360 minute(s)"
+  html = html.replace(
+    /\bin\s+(\d+(?:\.\d+)?\s*s)\b/g,
+    'in <span class="log-hl-duration">$1</span>'
+  );
+
+  return html;
+}
+
+function isMilestoneMessage(msg) {
+  return (
+    msg.startsWith('Starting Real estate Watcher engine') ||
+    msg.startsWith('Real estates Watcher has been started') ||
+    msg.startsWith('Real estates Watcher has been stopped') ||
+    msg.startsWith('Periodic check started') ||
+    msg.startsWith('Periodic check finished')
+  );
+}
+
+function createLogRowElement(log) {
+  const match = NLOG_DISPLAY_RE.exec(log.raw || '');
+  const row = document.createElement('div');
+
+  if (!match) {
+    // Stack trace or continuation line (e.g. "[URL = ...]" or exception frame)
+    row.className = 'log-row log-row-continuation';
+    row.innerHTML = `<div class="log-continuation-text">${highlightLogMessage(log.raw || log.message || '')}</div>`;
+    return row;
+  }
+
+  const [, rawTs, level, callsite, msg] = match;
+  const trimmedMsg = msg.trim();
+  const shortSrc = shortenCallsite(callsite);
+  const milestone = isMilestoneMessage(trimmedMsg);
+
+  row.className = `log-row log-row-${level}${milestone ? ' log-row-milestone' : ''}`;
+  row.innerHTML = `
+    <span class="log-time" title="${escapeHtml(rawTs)}">${escapeHtml(formatLogTime(rawTs, log.timestamp))}</span>
+    <span class="log-lvl log-lvl-${escapeHtml(level)}">${escapeHtml(level)}</span>
+    ${shortSrc ? `<span class="log-source" title="${escapeHtml(callsite)}">${escapeHtml(shortSrc)}</span>` : ''}
+    <span class="log-msg log-msg-${escapeHtml(level)}">${highlightLogMessage(trimmedMsg)}</span>
+  `;
+  return row;
+}
+
+function updateLogCount(visibleCount) {
+  const el = $('logCount');
+  if (!el) return;
+  el.textContent =
+    visibleCount === state.logs.length
+      ? `${state.logs.length} lines`
+      : `${visibleCount} / ${state.logs.length} lines`;
+}
+
 function renderLogs() {
   const consoleEl = $('logConsole');
+  consoleEl.classList.toggle('hide-source', !$('logShowSource').checked);
   const filtered = state.logs.filter(logMatchesFilter);
+  updateLogCount(filtered.length);
+
   if (filtered.length === 0) {
-    consoleEl.innerHTML = `<div class="muted">No log lines to display.</div>`;
+    consoleEl.innerHTML = `<div class="empty-state">No log lines to display.</div>`;
     return;
   }
-  consoleEl.innerHTML = filtered
-    .map((l) => `<div class="log-line log-${escapeHtml(l.level)}">${escapeHtml(l.raw)}</div>`)
-    .join('');
+
+  const frag = document.createDocumentFragment();
+  for (const l of filtered) {
+    frag.appendChild(createLogRowElement(l));
+  }
+  consoleEl.replaceChildren(frag);
   if ($('logAutoScroll').checked) {
     consoleEl.scrollTop = consoleEl.scrollHeight;
   }
@@ -859,12 +1158,16 @@ function appendLiveLog(log) {
   state.logs.push(log);
   if (state.logs.length > 500) state.logs.shift();
   if (state.activeTab !== 'logs') return;
-  if (!logMatchesFilter(log)) return;
+  if (!logMatchesFilter(log)) {
+    updateLogCount(state.logs.filter(logMatchesFilter).length);
+    return;
+  }
   const consoleEl = $('logConsole');
-  const div = document.createElement('div');
-  div.className = `log-line log-${log.level}`;
-  div.textContent = log.raw;
-  consoleEl.appendChild(div);
+  if (consoleEl.querySelector('.empty-state')) {
+    consoleEl.innerHTML = '';
+  }
+  consoleEl.appendChild(createLogRowElement(log));
+  updateLogCount(consoleEl.children.length);
   if ($('logAutoScroll').checked) {
     consoleEl.scrollTop = consoleEl.scrollHeight;
   }
@@ -1138,6 +1441,18 @@ function wireEvents() {
   // Log filters
   $('logLevelFilter').addEventListener('change', renderLogs);
   $('logSearch').addEventListener('input', renderLogs);
+  $('logShowSource').addEventListener('change', () => {
+    $('logConsole').classList.toggle('hide-source', !$('logShowSource').checked);
+  });
+  $('btnCopyLogs').addEventListener('click', async () => {
+    const text = state.logs.filter(logMatchesFilter).map((l) => l.raw).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Visible logs copied to clipboard.', 'success');
+    } catch {
+      showToast('Failed to copy logs.', 'error');
+    }
+  });
   $('btnClearLogView').addEventListener('click', () => {
     state.logs = [];
     renderLogs();

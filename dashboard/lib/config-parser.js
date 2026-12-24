@@ -241,8 +241,8 @@ export function serializeIniConfig(input, existingConfig = null) {
   }
 
   const startAt = sanitizeLine(general.start_periodic_check_at);
-  if (startAt && !/^\d{2}:\d{2}:\d{2}$/.test(startAt)) {
-    throw new Error('general.start_periodic_check_at must be empty or in HH:mm:ss format.');
+  if (startAt && !/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(startAt)) {
+    throw new Error('general.start_periodic_check_at must be empty or a valid 24h time in HH:mm:ss format (00:00:00–23:59:59).');
   }
 
   const portals = Array.isArray(input.portals) ? input.portals : [];

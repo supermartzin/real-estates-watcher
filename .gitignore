@@ -359,3 +359,6 @@ RealEstatesWatcher.UI.Console/config.ini
 /docs/superpowers/
 /instances/
 /dashboard-data/
+/data/
+/output/
+/cookies.json

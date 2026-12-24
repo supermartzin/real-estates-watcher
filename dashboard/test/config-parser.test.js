@@ -100,4 +100,8 @@ test('serializeIniConfig rejects invalid interval or portal URL', () => {
   const badPortal = structuredClone(existing);
   badPortal.portals = [{ enabled: true, url: 'not-a-url' }];
   assert.throws(() => serializeIniConfig(badPortal, existing), /Invalid portal URL/);
+
+  const badTime = structuredClone(existing);
+  badTime.general.start_periodic_check_at = '25:99:00';
+  assert.throws(() => serializeIniConfig(badTime, existing), /start_periodic_check_at/);
 });

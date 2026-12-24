@@ -174,9 +174,14 @@
               <option value="ERROR">ERROR / FATAL</option>
             </select>
             <input type="search" id="logSearch" placeholder="Filter log output…" />
+            <span class="muted log-count" id="logCount">0 lines</span>
+            <label class="checkbox-inline">
+              <input type="checkbox" id="logShowSource" checked /> Source
+            </label>
             <label class="checkbox-inline">
               <input type="checkbox" id="logAutoScroll" checked /> Auto-scroll
             </label>
+            <button class="btn btn-ghost btn-sm" id="btnCopyLogs" type="button">Copy</button>
             <button class="btn btn-ghost btn-sm" id="btnClearLogView" type="button">Clear View</button>
           </div>
           <div class="log-console" id="logConsole"></div>
