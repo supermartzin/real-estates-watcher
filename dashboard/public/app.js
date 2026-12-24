@@ -32,6 +32,54 @@ function formatDateTime(iso) {
   return d.toLocaleString();
 }
 
+function parseWatcherUtcTime(raw) {
+  if (!raw) return null;
+  // Already ISO with timezone
+  if (/Z$|[+-]\d{2}:?\d{2}$/.test(raw)) {
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  // US format from .NET invariant/en-US: MM/dd/yyyy HH:mm:ss
+  let m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})$/.exec(raw.trim());
+  if (m) {
+    return new Date(Date.UTC(+m[3], +m[1] - 1, +m[2], +m[4], +m[5], +m[6]));
+  }
+  // EU format: dd.MM.yyyy HH:mm:ss
+  m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})$/.exec(raw.trim());
+  if (m) {
+    return new Date(Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +m[6]));
+  }
+  const fallback = new Date(raw);
+  return Number.isNaN(fallback.getTime()) ? null : fallback;
+}
+
+function formatRelativePast(iso) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (diffSec < 10) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ${min % 60}m ago`;
+  const days = Math.floor(hr / 24);
+  return `${days}d ${hr % 24}h ago`;
+}
+
+function formatCountdown(targetDate) {
+  if (!targetDate) return null;
+  const diffSec = Math.floor((targetDate.getTime() - Date.now()) / 1000);
+  if (diffSec <= 0) return 'due now';
+  const hrs = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  if (hrs > 0) return `in ${hrs}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+  if (mins > 0) return `in ${mins}m ${String(secs).padStart(2, '0')}s`;
+  return `in ${secs}s`;
+}
+
 function formatDuration(ms) {
   if (!ms || ms < 1000) return `${ms ?? 0} ms`;
   const sec = (ms / 1000).toFixed(1);
@@ -104,6 +152,14 @@ function renderInstanceList() {
             <span>• ${escapeHtml(lastTotal)}</span>
             ${inst.configDirty ? '<span class="pill pill-warn">Restart needed</span>' : ''}
           </div>
+          <div class="instance-card-timing">
+            <span>Last: <strong>${escapeHtml(inst.lastRun ? formatRelativePast(inst.lastRun.finishedAt || inst.lastRun.startedAt) || 'done' : '—')}</strong></span>
+            <span class="timing-next">Next: <strong>${escapeHtml(
+              inst.status === 'running' || inst.status === 'starting'
+                ? (formatCountdown(parseWatcherUtcTime(inst.nextCheckAt)) || (inst.status === 'starting' ? 'running…' : '—'))
+                : 'paused'
+            )}</strong></span>
+          </div>
         </div>
       `;
     })
@@ -163,12 +219,13 @@ function renderDetailHeader() {
     inst.pid ? `PID: ${inst.pid}` : null,
     inst.checkIntervalMinutes ? `Interval: ${inst.checkIntervalMinutes} min` : null,
     `${inst.activePortalsCount} active / ${inst.totalPortalsCount} total portals`,
-    inst.nextCheckAt ? `Next check: ${inst.nextCheckAt}` : null,
     inst.startedAt && (inst.status === 'running' || inst.status === 'starting')
       ? `Started: ${formatDateTime(inst.startedAt)}`
       : null
   ].filter(Boolean);
   $('detailMeta').innerHTML = metaParts.map((p) => `<span>${escapeHtml(p)}</span>`).join('');
+
+  renderRunScheduleStrip(inst);
 
   const extBanner = $('detailExternalBanner');
   if (inst.isExternal) {
@@ -195,6 +252,59 @@ function renderDetailHeader() {
   $('btnRestart').disabled = !isRunning && !isExternal;
   $('btnUnregister').classList.toggle('hidden', inst.source !== 'registered');
   $('btnSaveAndRestart').classList.toggle('hidden', !isRunning);
+}
+
+function renderRunScheduleStrip(inst) {
+  const strip = $('runScheduleStrip');
+  if (!strip || !inst) return;
+
+  const lastRun = inst.lastRun;
+  const lastTs = lastRun ? lastRun.finishedAt || lastRun.startedAt : null;
+  const lastRel = lastTs ? formatRelativePast(lastTs) : null;
+  const lastPrimary = lastRun
+    ? `${lastRel || 'Completed'} <span class="pill pill-muted">${escapeHtml(lastRun.type)} • ${lastRun.totalDownloaded} ads</span>`
+    : '<span class="muted">No runs recorded yet</span>';
+  const lastSub = lastTs
+    ? `${formatDateTime(lastTs)} (${formatDuration(lastRun.durationMs)} • ${lastRun.newPostsProcessed ?? 0} new)`
+    : 'Start the instance to run an initial check';
+
+  const isRunning = inst.status === 'running' || inst.status === 'starting';
+  const nextDate = parseWatcherUtcTime(inst.nextCheckAt);
+  const countdown = nextDate ? formatCountdown(nextDate) : null;
+
+  let nextPrimary = '<span class="muted">Paused</span>';
+  let nextSub = inst.checkIntervalMinutes
+    ? `Scheduled every ${inst.checkIntervalMinutes} min when running`
+    : 'Instance is not running';
+
+  if (inst.isExternal) {
+    nextPrimary = '<span class="muted">Running externally</span>';
+    nextSub = 'Adopt instance to track live next-run countdown';
+  } else if (isRunning) {
+    if (countdown) {
+      nextPrimary = `<span class="schedule-countdown">${escapeHtml(countdown)}</span>`;
+      nextSub = nextDate ? `At ${formatDateTime(nextDate.toISOString())}` : `Scheduled at ${inst.nextCheckAt}`;
+    } else if (inst.nextCheckAt) {
+      nextPrimary = `<span class="schedule-countdown">${escapeHtml(inst.nextCheckAt)}</span>`;
+      nextSub = `Every ${inst.checkIntervalMinutes ?? '—'} min`;
+    } else {
+      nextPrimary = '<span class="schedule-countdown">Check in progress…</span>';
+      nextSub = 'Next schedule will appear when current check finishes';
+    }
+  }
+
+  strip.innerHTML = `
+    <div class="schedule-box schedule-last">
+      <div class="schedule-label">Last Run</div>
+      <div class="schedule-primary">${lastPrimary}</div>
+      <div class="schedule-sub">${escapeHtml(lastSub)}</div>
+    </div>
+    <div class="schedule-box schedule-next ${isRunning ? '' : 'is-stopped'}">
+      <div class="schedule-label">Next Run</div>
+      <div class="schedule-primary">${nextPrimary}</div>
+      <div class="schedule-sub">${escapeHtml(nextSub)}</div>
+    </div>
+  `;
 }
 
 // ---------- Tab 1: Stats ----------
@@ -342,14 +452,14 @@ function renderAds() {
   } else {
     list.innerHTML = ads.items
       .map((ad) => {
-        const img = ad.imageUrl
-          ? `<img class="ad-thumb" src="${escapeHtml(ad.imageUrl)}" alt="" loading="lazy" onerror="this.remove()" />`
-          : '';
+        const thumb = ad.imageUrl
+          ? `<div class="ad-thumb-wrap"><img class="ad-thumb" src="${escapeHtml(ad.imageUrl)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ad-thumb-placeholder',textContent:'No image'}))" /></div>`
+          : `<div class="ad-thumb-wrap"><span class="ad-thumb-placeholder">No image</span></div>`;
         const area = ad.floorArea ? `${ad.floorArea} m²` : null;
         const fees = ad.additionalFees ? `+ ${formatPrice(ad.additionalFees, ad.currency)} fees` : null;
         return `
           <article class="ad-card">
-            ${img}
+            ${thumb}
             <div class="ad-body">
               <div class="ad-top">
                 <span class="pill pill-primary">${escapeHtml(ad.adsPortalName)}</span>
@@ -859,7 +969,23 @@ function connectSse() {
 
 // ---------- Wire Events & Boot ----------
 
+function updateThemeButton() {
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const btn = $('btnThemeToggle');
+  if (!btn) return;
+  btn.textContent = isLight ? '🌙 Dark' : '☀️ Light';
+  btn.title = isLight ? 'Switch to dark theme' : 'Switch to light theme';
+}
+
 function wireEvents() {
+  updateThemeButton();
+  $('btnThemeToggle').addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('rew-theme', next);
+    updateThemeButton();
+  });
+
   document.querySelectorAll('.tab').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
@@ -1031,6 +1157,13 @@ async function init() {
     showToast(`Failed to connect: ${err.message}`, 'error');
   }
   connectSse();
+
+  // Keep relative "Last Run" times and live "Next Run" countdown ticking every second
+  setInterval(() => {
+    const inst = getSelectedInstance();
+    if (inst) renderRunScheduleStrip(inst);
+    renderInstanceList();
+  }, 1000);
 }
 
 init();

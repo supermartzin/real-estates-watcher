@@ -150,3 +150,63 @@ test('readAdsForInstance falls back to PlainText [file] output', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('readAdsForInstance parses Html [file] cards and ignores Google/Mapy/Apple map links', () => {
+  const dir = makeTempDir();
+  try {
+    const htmlPath = path.join(dir, 'ads.html');
+    fs.writeFileSync(
+      htmlPath,
+      `<!DOCTYPE html><html><body>
+      <table role="presentation" style="border-radius: 18px; overflow: hidden;">
+        <tr style="display: table-row;"><td><a href="https://www.sreality.cz/detail/123"><img src="https://img.sreality.cz/123.jpg"></a></td></tr>
+        <tr><td class="card-padding">
+          <div><span>Sreality.cz</span></div>
+          <h2><a href="https://www.sreality.cz/detail/123">Prodej bytu 2+kk 58 m²</a></h2>
+          <div style="display: block; margin: 0 0 18px;">
+            <span>5 890 000,00 CZK</span>
+            <span style="display: none;">+ 0,00 CZK na poplatkoch</span>
+          </div>
+          <div style="display: none; margin: 0 0 18px;">
+            <span></span>
+          </div>
+          <table><tr>
+            <td><div>Výmera</div><div>58 m²</div></td>
+            <td><div>Dispozícia</div><div>2+kk</div></td>
+          </tr></table>
+          <div>
+            <div>Adresa</div>
+            <div>Brno-střed, Veveří</div>
+            <div style="display: inline-block;">
+              <a class="map-link" href="https://www.google.com/maps/search/?api=1&amp;query=Brno">Google Maps</a>
+              <a class="map-link" href="https://mapy.com/fnc/v1/search?query=Brno">Mapy.com</a>
+              <a class="map-link" href="https://maps.apple.com/?q=Brno">Apple Maps</a>
+            </div>
+          </div>
+          <div style="display: none; margin-top: 18px;"></div>
+          <table><tr><td><a href="https://www.sreality.cz/detail/123">Zobraziť detail ponuky</a></td></tr></table>
+        </td></tr>
+      </table>
+      </body></html>`,
+      'utf8'
+    );
+
+    const cfg = {
+      storage: { enabled: false },
+      file: { enabled: true, main_path: 'ads.html', separate_new_posts: false, print_format: 'Html' }
+    };
+    const res = readAdsForInstance(cfg, dir, {});
+    assert.equal(res.source, 'file');
+    assert.equal(res.total, 1);
+    assert.equal(res.items[0].adsPortalName, 'Sreality.cz');
+    assert.equal(res.items[0].title, 'Prodej bytu 2+kk 58 m²');
+    assert.equal(res.items[0].price, 5890000);
+    assert.equal(res.items[0].currency, 'CZK');
+    assert.equal(res.items[0].layout, '2+kk');
+    assert.equal(res.items[0].floorArea, 58);
+    assert.equal(res.items[0].address, 'Brno-střed, Veveří');
+    assert.equal(res.items[0].imageUrl, 'https://img.sreality.cz/123.jpg');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

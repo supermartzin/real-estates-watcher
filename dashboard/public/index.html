@@ -4,6 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Real Estates Watcher — Dashboard</title>
+  <script>
+    (() => {
+      const saved = localStorage.getItem('rew-theme');
+      const theme = saved || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -22,6 +29,7 @@
     </div>
     <div class="topbar-actions">
       <span class="sse-indicator" id="sseIndicator" title="Live updates connection">● Connecting…</span>
+      <button class="btn btn-secondary" id="btnThemeToggle" type="button" title="Switch color theme">☀️ Light</button>
       <button class="btn btn-secondary" id="btnReload" type="button" title="Rescan instances directory">Reload Configs</button>
       <button class="btn btn-success" id="btnStartAll" type="button">Start All</button>
       <button class="btn btn-danger" id="btnStopAll" type="button">Stop All</button>
@@ -65,6 +73,7 @@
               <span class="pill pill-warn hidden" id="detailDirtyBadge">Restart needed to apply config</span>
             </div>
             <div class="meta-row" id="detailMeta"></div>
+            <div class="run-schedule-strip" id="runScheduleStrip"></div>
             <div class="info-banner hidden" id="detailExternalBanner"></div>
             <div class="error-banner hidden" id="detailError"></div>
           </div>

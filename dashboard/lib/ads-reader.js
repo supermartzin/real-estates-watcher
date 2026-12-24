@@ -182,42 +182,202 @@ function parsePlainTextFile(filePath) {
   return items;
 }
 
+function decodeHtmlEntities(str) {
+  return String(str ?? '')
+    .replaceAll('&nbsp;', ' ')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripTags(html) {
+  return decodeHtmlEntities(String(html ?? '').replace(/<[^>]+>/g, ' '));
+}
+
+function parseFormattedNumber(raw) {
+  if (!raw) return null;
+  const cleaned = String(raw).replace(/\u00A0/g, ' ').replace(/\s+/g, '');
+  // Handle European "5 500 000,00" or US "5,500,000.00"
+  const normalized =
+    cleaned.includes(',') && cleaned.includes('.')
+      ? cleaned.replace(/,/g, '')
+      : cleaned.includes(',')
+        ? cleaned.replace(',', '.')
+        : cleaned;
+  const num = Number(normalized);
+  return Number.isFinite(num) ? num : null;
+}
+
+function parseHtmlPostCard(cardHtml) {
+  const h2Match = /<h2[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<\/h2>/i.exec(cardHtml);
+  if (!h2Match) return null;
+
+  const webUrl = decodeHtmlEntities(h2Match[1]);
+  const title = stripTags(h2Match[2]);
+
+  // Portal badge sits in the <div><span>...</span></div> right before <h2>
+  const beforeH2 = cardHtml.slice(0, h2Match.index);
+  const portalMatch = /<span[^>]*>([^<]+)<\/span>\s*<\/div>\s*$/i.exec(beforeH2.trim());
+  let adsPortalName = portalMatch ? decodeHtmlEntities(portalMatch[1]) : 'Unknown';
+  if (adsPortalName === 'Unknown') {
+    try {
+      adsPortalName = new URL(webUrl).hostname;
+    } catch {
+      // keep Unknown
+    }
+  }
+
+  // Image (only when row is displayed)
+  let imageUrl = null;
+  const imgRowMatch = /<tr[^>]*display:\s*table-row[^>]*>[\s\S]*?<img[^>]+src="([^"]+)"/i.exec(cardHtml);
+  if (imgRowMatch && imgRowMatch[1].trim()) {
+    imageUrl = decodeHtmlEntities(imgRowMatch[1]);
+  }
+
+  // Price & additional fees (first price div vs price-comment div)
+  let price = 0;
+  let currency = 'CZK';
+  let additionalFees = null;
+  let priceComment = null;
+
+  const priceBlockMatch = /<div style="display:\s*(block|none);\s*margin:\s*0 0 18px;">\s*<span[^>]*>([\s\S]*?)<\/span>\s*<span style="display:\s*(inline-block|none);[^"]*">([\s\S]*?)<\/span>\s*<\/div>\s*<div style="display:\s*(block|none);\s*margin:\s*0 0 18px;">\s*<span[^>]*>([\s\S]*?)<\/span>\s*<\/div>/i.exec(
+    cardHtml
+  );
+  if (priceBlockMatch) {
+    const priceVisible = priceBlockMatch[1].toLowerCase() === 'block';
+    const priceText = stripTags(priceBlockMatch[2]);
+    const feesVisible = priceBlockMatch[3].toLowerCase() === 'inline-block';
+    const feesText = stripTags(priceBlockMatch[4]);
+    const commentVisible = priceBlockMatch[5].toLowerCase() === 'block';
+    const commentText = stripTags(priceBlockMatch[6]);
+
+    if (priceVisible && priceText) {
+      const m = /^([\d\s.,]+)\s*([A-Za-z]+)?$/.exec(priceText);
+      if (m) {
+        price = parseFormattedNumber(m[1]) ?? 0;
+        if (m[2]) currency = m[2].trim();
+      }
+    }
+    if (feesVisible && feesText) {
+      const m = /([\d\s.,]+)/.exec(feesText);
+      if (m) additionalFees = parseFormattedNumber(m[1]);
+    }
+    if (commentVisible && commentText && commentText !== '-') {
+      priceComment = commentText;
+    }
+  }
+
+  // Floor area (Výmera) & Layout (Dispozícia)
+  let floorArea = null;
+  const areaMatch = /Výmera<\/div>\s*<div[^>]*>([\s\S]*?)<\/div>/i.exec(cardHtml);
+  if (areaMatch) {
+    const rawArea = stripTags(areaMatch[1]);
+    if (rawArea && rawArea !== '-') {
+      const m = /([\d\s.,]+)/.exec(rawArea);
+      if (m) floorArea = parseFormattedNumber(m[1]);
+    }
+  }
+
+  let layout = 'Not specified';
+  const layoutMatch = /Dispozícia<\/div>\s*<div[^>]*>([\s\S]*?)<\/div>/i.exec(cardHtml);
+  if (layoutMatch) {
+    const rawLayout = stripTags(layoutMatch[1]);
+    if (rawLayout && rawLayout !== '-') layout = rawLayout;
+  }
+
+  // Address (Adresa)
+  let address = '';
+  const addressMatch = /Adresa<\/div>\s*<div[^>]*>([\s\S]*?)<\/div>/i.exec(cardHtml);
+  if (addressMatch) {
+    address = stripTags(addressMatch[1]);
+  }
+
+  // Optional description text
+  let text = '';
+  const textMatch = /<div style="display:\s*block;\s*margin-top:\s*18px;[^"]*">([\s\S]*?)<\/div>/i.exec(cardHtml);
+  if (textMatch) {
+    text = stripTags(textMatch[1]);
+  }
+
+  return {
+    canonicalUrl: webUrl,
+    adsPortalName,
+    title,
+    text,
+    price,
+    currency,
+    layout,
+    floorArea,
+    additionalFees,
+    priceComment,
+    address,
+    webUrl,
+    imageUrl,
+    publishTimeUtc: null,
+    firstSeenAtUtc: null
+  };
+}
+
 function parseHtmlFile(filePath) {
   if (!filePath || !fs.existsSync(filePath)) return [];
   const html = fs.readFileSync(filePath, 'utf8');
   const items = [];
   const seen = new Set();
-  const linkRe = /<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-  let match;
-  while ((match = linkRe.exec(html)) !== null) {
-    const url = match[1];
-    const label = match[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-    if (!label || seen.has(url)) continue;
-    seen.add(url);
-    let host = 'Unknown';
-    try {
-      host = new URL(url).hostname;
-    } catch {
-      // ignore
+
+  // Split by the outer post card table from CommonHtmlTemplateElements.Post
+  const cardParts = html.split(/(?=<table[^>]*border-radius:\s*18px)/i);
+  for (const part of cardParts) {
+    if (!part.includes('card-padding')) continue;
+    const item = parseHtmlPostCard(part);
+    if (item && !seen.has(item.webUrl)) {
+      seen.add(item.webUrl);
+      items.push(item);
     }
-    items.push({
-      canonicalUrl: url,
-      adsPortalName: host,
-      title: label,
-      text: '',
-      price: 0,
-      currency: 'CZK',
-      layout: 'Not specified',
-      floorArea: null,
-      additionalFees: null,
-      priceComment: null,
-      address: '',
-      webUrl: url,
-      imageUrl: null,
-      publishTimeUtc: null,
-      firstSeenAtUtc: null
-    });
   }
+
+  // Fallback for older/custom HTML formats (excluding map links)
+  if (items.length === 0) {
+    const linkRe = /<a([^>]+)href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+    let match;
+    while ((match = linkRe.exec(html)) !== null) {
+      const attrs = match[1];
+      const url = decodeHtmlEntities(match[2]);
+      const label = stripTags(match[3]);
+      if (!label || seen.has(url)) continue;
+      if (/class="[^"]*map-link/i.test(attrs)) continue;
+      if (/^https?:\/\/(www\.google\.com\/maps|mapy\.com|maps\.apple\.com)/i.test(url)) continue;
+      seen.add(url);
+      let host = 'Unknown';
+      try {
+        host = new URL(url).hostname;
+      } catch {
+        // ignore
+      }
+      items.push({
+        canonicalUrl: url,
+        adsPortalName: host,
+        title: label,
+        text: '',
+        price: 0,
+        currency: 'CZK',
+        layout: 'Not specified',
+        floorArea: null,
+        additionalFees: null,
+        priceComment: null,
+        address: '',
+        webUrl: url,
+        imageUrl: null,
+        publishTimeUtc: null,
+        firstSeenAtUtc: null
+      });
+    }
+  }
+
   return items;
 }
 
