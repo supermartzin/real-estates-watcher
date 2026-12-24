@@ -248,10 +248,13 @@ function renderDetailHeader() {
   const isExternal = Boolean(inst.isExternal);
   $('btnAdopt').classList.toggle('hidden', !isExternal);
   $('btnStart').disabled = isRunning || isExternal || inst.status === 'stopping';
+  $('btnExportAndStop').classList.toggle('hidden', !isRunning || !inst.storageEnabled);
   $('btnStop').disabled = !isRunning && !isExternal;
   $('btnRestart').disabled = !isRunning && !isExternal;
   $('btnUnregister').classList.toggle('hidden', inst.source !== 'registered');
   $('btnSaveAndRestart').classList.toggle('hidden', !isRunning);
+  $('btnAdsExportDb').disabled = !inst.storageEnabled;
+  $('btnAdsImportDb').disabled = !inst.storageEnabled;
 }
 
 function renderRunScheduleStrip(inst) {
@@ -669,7 +672,11 @@ function renderConfigForm() {
           <h3>Persistent Storage</h3>
           <code class="ini-section-tag">[storage]</code>
         </div>
-        <label class="checkbox-inline"><input type="checkbox" id="cfg_storage_enabled" ${cfg.storage.enabled ? 'checked' : ''} /> Enabled</label>
+        <div class="portal-header-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnCfgExportDb" ${cfg.storage.enabled ? '' : 'disabled'} title="Download seen-ads database">Export DB</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnCfgImportDb" ${cfg.storage.enabled ? '' : 'disabled'} title="Import seen-ads database (.db or .json)">Import DB</button>
+          <label class="checkbox-inline"><input type="checkbox" id="cfg_storage_enabled" ${cfg.storage.enabled ? 'checked' : ''} /> Enabled</label>
+        </div>
       </div>
       <div class="form-grid">
         <div class="field">
@@ -1014,6 +1021,9 @@ function renderConfigForm() {
     }
   });
 
+  $('btnCfgExportDb')?.addEventListener('click', () => exportStorageDb());
+  $('btnCfgImportDb')?.addEventListener('click', () => triggerImportStorageDb());
+
   // Wire real-time validation across all configuration inputs
   form.addEventListener('input', validateConfigForm);
   form.addEventListener('change', validateConfigForm);
@@ -1272,6 +1282,75 @@ function collectConfigFromForm() {
       path: $('cfg_storage_path').value.trim()
     }
   };
+}
+
+async function exportStorageDb() {
+  if (!state.selectedId) return false;
+  try {
+    const res = await fetch(`/api/instances/${encodeURIComponent(state.selectedId)}/storage-export`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    const disposition = res.headers.get('content-disposition') || '';
+    const nameMatch = /filename="([^"]+)"/.exec(disposition);
+    const filename = nameMatch ? nameMatch[1] : `ad-posts-${state.selectedId}.db`;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${filename}.`, 'success');
+    return true;
+  } catch (err) {
+    showToast(`DB export failed: ${err.message}`, 'error');
+    return false;
+  }
+}
+
+function triggerImportStorageDb() {
+  const inst = getSelectedInstance();
+  if (!inst || !inst.storageEnabled) {
+    showToast('Enable persistent [storage] and save configuration before importing a database.', 'error');
+    return;
+  }
+  const input = $('importDbFileInput');
+  input.value = '';
+  input.click();
+}
+
+async function handleImportStorageFile(file) {
+  if (!file || !state.selectedId) return;
+  const inst = getSelectedInstance();
+  const isRunning = inst && (inst.status === 'running' || inst.status === 'starting');
+  const confirmMsg = isRunning
+    ? `Import '${file.name}' into '${inst.name}'? This will replace the current database and restart the instance to load imported ads.`
+    : `Import '${file.name}' into '${inst.name}'? This will replace any existing database file at its configured storage path.`;
+  if (!confirm(confirmMsg)) return;
+
+  try {
+    const res = await fetch(`/api/instances/${encodeURIComponent(state.selectedId)}/storage-import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    if (data.instance) updateInstanceInList(data.instance);
+    if (state.activeTab === 'ads') await loadAds(true);
+    const msg = data.restarted
+      ? `Imported ${data.count} ad(s) and restarted instance.`
+      : `Imported ${data.count} ad(s) into ${data.path}.`;
+    showToast(msg, 'success');
+  } catch (err) {
+    showToast(`DB import failed: ${err.message}`, 'error');
+  }
 }
 
 async function saveConfig(restart = false) {
@@ -1638,6 +1717,18 @@ function wireEvents() {
     }
   });
 
+  $('btnExportAndStop').addEventListener('click', async () => {
+    if (!state.selectedId) return;
+    const ok = await exportStorageDb();
+    if (!ok) return;
+    try {
+      await api(`/api/instances/${encodeURIComponent(state.selectedId)}/stop`, { method: 'POST' });
+      showToast('Database exported and instance stopped.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
   $('btnRestart').addEventListener('click', async () => {
     if (!state.selectedId) return;
     try {
@@ -1729,8 +1820,37 @@ function wireEvents() {
     $(id).addEventListener('change', () => loadAds(true));
   });
   $('btnRefreshAds').addEventListener('click', () => loadAds(false));
+  $('btnAdsExportDb').addEventListener('click', () => exportStorageDb());
+  $('btnAdsImportDb').addEventListener('click', () => triggerImportStorageDb());
+  $('importDbFileInput').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleImportStorageFile(file);
+  });
 
   // Config actions
+  $('btnExportConfig').addEventListener('click', async () => {
+    if (!state.selectedId) return;
+    try {
+      const res = await fetch(`/api/instances/${encodeURIComponent(state.selectedId)}/config-export`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const text = await res.text();
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `config-${state.selectedId.replace(/[^a-zA-Z0-9._-]+/g, '_')}.ini`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Configuration exported as .ini.', 'success');
+    } catch (err) {
+      showToast(`Export failed: ${err.message}`, 'error');
+    }
+  });
   $('btnSaveConfig').addEventListener('click', () => saveConfig(false));
   $('btnSaveAndRestart').addEventListener('click', () => saveConfig(true));
   $('btnResetConfig').addEventListener('click', () => loadConfig());

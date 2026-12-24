@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createDashboardApp } from '../server.js';
 
 const MOCK_WATCHER_SCRIPT = `
@@ -134,6 +135,16 @@ enabled=false
     assert.ok(diskIni.includes('check_interval_minutes=25'));
     assert.ok(diskIni.includes('password=keep-me-secret'));
 
+    // 4a. Export .ini omits email password for security
+    const exportRes = await fetch(`${baseUrl}/api/instances/demo/config-export`, {
+      headers: { Authorization: authHeader }
+    });
+    assert.equal(exportRes.status, 200);
+    assert.ok((exportRes.headers.get('content-disposition') || '').includes('config-demo.ini'));
+    const exportedIni = await exportRes.text();
+    assert.ok(exportedIni.includes('check_interval_minutes=25'));
+    assert.ok(!exportedIni.includes('keep-me-secret'));
+
     // 4b. Direct Cookies JSON validation & persistence
     const badCookiesRes = await fetch(`${baseUrl}/api/instances/demo/cookies`, {
       method: 'PUT',
@@ -164,6 +175,90 @@ enabled=false
     const stopJson = await stopRes.json();
     assert.equal(stopJson.instance.status, 'stopped');
     assert.equal(stopJson.instance.lastExitCode, 0);
+
+    // 6. Storage DB import & export (SQLite)
+    cfgJson.config.storage = { enabled: true, provider: 'Sqlite', path: 'imported.db' };
+    const enableStorageRes = await fetch(`${baseUrl}/api/instances/demo/config`, {
+      method: 'PUT',
+      headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify(cfgJson.config)
+    });
+    assert.equal(enableStorageRes.status, 200);
+
+    // Reject invalid non-SQLite upload
+    const badDbRes = await fetch(`${baseUrl}/api/instances/demo/storage-import`, {
+      method: 'POST',
+      headers: { Authorization: authHeader, 'Content-Type': 'application/octet-stream' },
+      body: Buffer.from('not a sqlite file')
+    });
+    assert.equal(badDbRes.status, 400);
+
+    // Build a valid SQLite ad_posts DB and import it
+    const srcDbPath = path.join(tmpDir, 'source.db');
+    const srcDb = new DatabaseSync(srcDbPath);
+    srcDb.exec(`
+      CREATE TABLE ad_posts (
+        canonical_url TEXT PRIMARY KEY,
+        ads_portal_name TEXT NOT NULL,
+        title TEXT NOT NULL,
+        text TEXT NOT NULL,
+        price TEXT NOT NULL,
+        currency INTEGER NOT NULL,
+        layout INTEGER NOT NULL,
+        floor_area TEXT NULL,
+        additional_fees TEXT NULL,
+        price_comment TEXT NULL,
+        address TEXT NOT NULL,
+        web_url TEXT NOT NULL,
+        image_url TEXT NULL,
+        publish_time_utc TEXT NULL,
+        first_seen_at_utc TEXT NOT NULL
+      );
+    `);
+    srcDb
+      .prepare('INSERT INTO ad_posts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        'https://sreality.cz/detail/777',
+        'Sreality.cz',
+        'Imported flat 2+kk',
+        '',
+        '5100000',
+        0,
+        3,
+        '52',
+        null,
+        null,
+        'Brno',
+        'https://sreality.cz/detail/777',
+        null,
+        null,
+        '2026-12-24T20:00:00.000Z'
+      );
+    srcDb.close();
+
+    const importRes = await fetch(`${baseUrl}/api/instances/demo/storage-import`, {
+      method: 'POST',
+      headers: { Authorization: authHeader, 'Content-Type': 'application/octet-stream' },
+      body: fs.readFileSync(srcDbPath)
+    });
+    assert.equal(importRes.status, 200);
+    const importJson = await importRes.json();
+    assert.equal(importJson.imported, true);
+    assert.equal(importJson.count, 1);
+
+    // Verify exported DB is a valid SQLite file and ads endpoint sees the imported row
+    const exportDbRes = await fetch(`${baseUrl}/api/instances/demo/storage-export`, {
+      headers: { Authorization: authHeader }
+    });
+    assert.equal(exportDbRes.status, 200);
+    const exportedBytes = Buffer.from(await exportDbRes.arrayBuffer());
+    assert.ok(exportedBytes.subarray(0, 16).toString('utf8').startsWith('SQLite format 3\0'));
+
+    const adsAfterImport = await (
+      await fetch(`${baseUrl}/api/instances/demo/ads`, { headers: { Authorization: authHeader } })
+    ).json();
+    assert.equal(adsAfterImport.total, 1);
+    assert.equal(adsAfterImport.items[0].title, 'Imported flat 2+kk');
   } finally {
     await app.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

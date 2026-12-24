@@ -1,13 +1,16 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createBasicAuth } from './lib/auth.js';
 import { StatsStore } from './lib/stats-store.js';
 import { ProcessManager } from './lib/process-manager.js';
 import { readAdsForInstance } from './lib/ads-reader.js';
 import { parseExplicitConfigEntries } from './lib/external-scanner.js';
+import { serializeIniConfig } from './lib/config-parser.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,6 +33,24 @@ function sendJson(res, statusCode, payload) {
     'Cache-Control': 'no-store'
   });
   res.end(body);
+}
+
+async function readBinaryBody(req, maxBytes = 50 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error(`Uploaded file exceeds ${Math.round(maxBytes / (1024 * 1024))} MB limit`));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
 }
 
 async function readJsonBody(req, maxBytes = 1024 * 1024) {
@@ -255,6 +276,31 @@ export function createDashboardApp(options = {}) {
             config: processManager.getRedactedConfig(id)
           });
         }
+        if (method === 'GET' && action === 'config-export') {
+          const redacted = processManager.getRedactedConfig(id);
+          if (!redacted) {
+            return sendJson(res, 404, { error: `Configuration for '${id}' is not available.` });
+          }
+          try {
+            let ini = serializeIniConfig({ ...redacted, email: { ...redacted.email, clearPassword: true } });
+            if (redacted.email?.hasPassword) {
+              ini = ini.replace(
+                /^password=$/m,
+                '; Password omitted on export for security — fill in before deploying.\npassword='
+              );
+            }
+            const safeFilename = `config-${id.replace(/[^a-zA-Z0-9._-]+/g, '_')}.ini`;
+            res.writeHead(200, {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Content-Disposition': `attachment; filename="${safeFilename}"`,
+              'Cache-Control': 'no-store'
+            });
+            res.end(ini);
+            return;
+          } catch (err) {
+            return sendJson(res, 500, { error: `Failed to export config: ${err.message}` });
+          }
+        }
         if (method === 'PUT' && action === 'config') {
           const body = await readJsonBody(req);
           try {
@@ -285,6 +331,162 @@ export function createDashboardApp(options = {}) {
           const query = Object.fromEntries(url.searchParams.entries());
           const result = readAdsForInstance(entry.config, watcherCwd, query);
           return sendJson(res, 200, result);
+        }
+        if (method === 'GET' && action === 'storage-export') {
+          const storage = entry.config?.storage;
+          if (!storage?.enabled || !storage.path) {
+            return sendJson(res, 400, { error: 'Persistent [storage] is not enabled for this instance.' });
+          }
+          const provider = String(storage.provider ?? 'Sqlite').toLowerCase();
+          const sourcePath = path.isAbsolute(storage.path) ? storage.path : path.resolve(watcherCwd, storage.path);
+          if (!fs.existsSync(sourcePath) || !fs.statSync(sourcePath).isFile()) {
+            return sendJson(res, 404, { error: `Storage file does not exist yet: ${sourcePath}` });
+          }
+
+          const safeId = id.replace(/[^a-zA-Z0-9._-]+/g, '_');
+          const ext = provider === 'json' ? 'json' : 'db';
+          const filename = `ad-posts-${safeId}.${ext}`;
+          const contentType = provider === 'json' ? 'application/json; charset=utf-8' : 'application/octet-stream';
+
+          let dataBuffer;
+          let tempSnapshot = null;
+          try {
+            if (provider === 'sqlite') {
+              // Use VACUUM INTO for a consistent single-file snapshot even if the watcher is running
+              tempSnapshot = path.join(os.tmpdir(), `rew-export-${crypto.randomBytes(6).toString('hex')}.db`);
+              try {
+                const db = new DatabaseSync(sourcePath, { readOnly: true });
+                try {
+                  const escaped = tempSnapshot.replace(/'/g, "''");
+                  db.exec(`VACUUM INTO '${escaped}'`);
+                } finally {
+                  db.close();
+                }
+                dataBuffer = fs.readFileSync(tempSnapshot);
+              } catch {
+                // Fallback to direct file read if VACUUM INTO is unavailable
+                dataBuffer = fs.readFileSync(sourcePath);
+              }
+            } else {
+              dataBuffer = fs.readFileSync(sourcePath);
+            }
+          } finally {
+            if (tempSnapshot) {
+              try {
+                if (fs.existsSync(tempSnapshot)) fs.unlinkSync(tempSnapshot);
+              } catch {
+                // ignore
+              }
+            }
+          }
+
+          res.writeHead(200, {
+            'Content-Type': contentType,
+            'Content-Disposition': `attachment; filename="${filename}"`,
+            'Content-Length': String(dataBuffer.length),
+            'Cache-Control': 'no-store'
+          });
+          res.end(dataBuffer);
+          return;
+        }
+        if (method === 'POST' && action === 'storage-import') {
+          const storage = entry.config?.storage;
+          if (!storage?.enabled || !storage.path) {
+            return sendJson(res, 400, { error: 'Enable persistent [storage] and set its path before importing a database.' });
+          }
+          const provider = String(storage.provider ?? 'Sqlite').toLowerCase();
+          if (provider !== 'sqlite' && provider !== 'json') {
+            return sendJson(res, 400, { error: `Unsupported storage provider '${storage.provider}'.` });
+          }
+
+          const targetPath = path.isAbsolute(storage.path) ? storage.path : path.resolve(watcherCwd, storage.path);
+          const dir = path.dirname(targetPath);
+          const payload = await readBinaryBody(req);
+          if (!payload || payload.length === 0) {
+            return sendJson(res, 400, { error: 'Uploaded file is empty.' });
+          }
+
+          fs.mkdirSync(dir, { recursive: true });
+          const tmpPath = path.join(dir, `.${path.basename(targetPath)}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+          let importedCount = 0;
+
+          try {
+            if (provider === 'sqlite') {
+              const header = payload.subarray(0, 16).toString('utf8');
+              if (!header.startsWith('SQLite format 3\0')) {
+                return sendJson(res, 400, { error: 'Uploaded file is not a valid SQLite 3 database.' });
+              }
+              fs.writeFileSync(tmpPath, payload);
+              let db;
+              try {
+                db = new DatabaseSync(tmpPath, { readOnly: true });
+                const tbl = db
+                  .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ad_posts'")
+                  .get();
+                if (!tbl) {
+                  return sendJson(res, 400, { error: "SQLite database does not contain an 'ad_posts' table." });
+                }
+                const row = db.prepare('SELECT COUNT(*) AS cnt FROM ad_posts').get();
+                importedCount = Number(row?.cnt ?? 0);
+              } catch (dbErr) {
+                return sendJson(res, 400, { error: `Invalid SQLite database: ${dbErr.message}` });
+              } finally {
+                if (db) db.close();
+              }
+            } else {
+              let parsed;
+              try {
+                parsed = JSON.parse(payload.toString('utf8'));
+              } catch (jsonErr) {
+                return sendJson(res, 400, { error: `Invalid JSON store file: ${jsonErr.message}` });
+              }
+              if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.posts)) {
+                return sendJson(res, 400, { error: 'Invalid JSON ad posts store format. Expected { "version": 1, "posts": [...] }.' });
+              }
+              importedCount = parsed.posts.length;
+              fs.writeFileSync(tmpPath, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+            }
+
+            const wasRunning = entry.status === 'running' || entry.status === 'starting';
+            if (wasRunning) {
+              await processManager.stop(id, { preserveAutoStart: true });
+            }
+
+            fs.renameSync(tmpPath, targetPath);
+
+            // Clean up any stale SQLite sidecar files
+            if (provider === 'sqlite') {
+              for (const suffix of ['-wal', '-shm', '-journal']) {
+                const sidecar = `${targetPath}${suffix}`;
+                try {
+                  if (fs.existsSync(sidecar)) fs.unlinkSync(sidecar);
+                } catch {
+                  // ignore
+                }
+              }
+            }
+
+            let instance = processManager.getInstanceSnapshot(id);
+            if (wasRunning) {
+              instance = processManager.start(id);
+            }
+
+            return sendJson(res, 200, {
+              imported: true,
+              provider,
+              path: storage.path,
+              count: importedCount,
+              restarted: wasRunning,
+              instance
+            });
+          } catch (err) {
+            try {
+              if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+            } catch {
+              // ignore
+            }
+            return sendJson(res, 500, { error: `Failed to import database: ${err.message}` });
+          }
         }
         if (method === 'GET' && action === 'logs') {
           return sendJson(res, 200, { logs: processManager.getLogs(id) });

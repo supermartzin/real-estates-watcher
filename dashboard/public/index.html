@@ -80,6 +80,7 @@
           <div class="detail-actions">
             <button class="btn btn-primary hidden" id="btnAdopt" type="button" title="Stop external process and restart under dashboard control">Adopt</button>
             <button class="btn btn-success" id="btnStart" type="button">Start</button>
+            <button class="btn btn-secondary hidden" id="btnExportAndStop" type="button" title="Export seen-ads database and gracefully stop this instance">Export &amp; Stop</button>
             <button class="btn btn-danger" id="btnStop" type="button">Stop</button>
             <button class="btn btn-secondary" id="btnRestart" type="button">Restart</button>
             <button class="btn btn-ghost hidden" id="btnUnregister" type="button" title="Remove from dashboard (keeps config file on disk)">Remove</button>
@@ -143,6 +144,9 @@
               <option value="priceDesc">Price: High → Low</option>
             </select>
             <button class="btn btn-secondary" id="btnRefreshAds" type="button">Refresh</button>
+            <button class="btn btn-secondary" id="btnAdsExportDb" type="button" title="Download the seen-ads database file">Export DB</button>
+            <button class="btn btn-secondary" id="btnAdsImportDb" type="button" title="Import a seen-ads database file (.db or .json)">Import DB</button>
+            <input type="file" id="importDbFileInput" class="hidden" accept=".db,.sqlite,.sqlite3,.json" />
           </div>
           <div class="ads-meta-bar" id="adsMetaBar"></div>
           <div class="ads-grid" id="adsList"></div>
@@ -156,6 +160,7 @@
           <div class="config-save-bar">
             <span class="muted" id="configSaveHint">Changes are written directly to the instance INI file.</span>
             <div class="config-save-actions">
+              <button class="btn btn-secondary" id="btnExportConfig" type="button" title="Download configuration as an .ini file">Export .ini</button>
               <button class="btn btn-ghost" id="btnResetConfig" type="button">Reset</button>
               <button class="btn btn-primary" id="btnSaveConfig" type="button">Save Config</button>
               <button class="btn btn-success hidden" id="btnSaveAndRestart" type="button">Save &amp; Restart</button>
