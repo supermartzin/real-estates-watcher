@@ -88,7 +88,8 @@ body {
   color: var(--text);
   font-size: 14px;
   line-height: 1.45;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -450,6 +451,16 @@ body {
   padding: 20px 24px;
   overflow-y: auto;
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.instance-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .empty-hero {
@@ -632,6 +643,13 @@ body {
 
 .tab-panel.active {
   display: block;
+}
+
+#tab-logs.tab-panel.active {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 /* Cards & KPIs */
@@ -950,7 +968,15 @@ select:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   margin-bottom: 12px;
+}
+
+.config-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .config-section-header h3 {
@@ -958,22 +984,62 @@ select:focus {
   font-size: 15px;
 }
 
+.ini-section-tag {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 12px;
+  align-items: start;
 }
 
 .field {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .field label {
   font-size: 12px;
   color: var(--muted);
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.req-star {
+  color: var(--danger);
+  font-weight: 700;
+  margin-left: 2px;
+}
+
+.config-path-bar {
+  font-size: 12px;
+  color: var(--muted);
+  font-family: var(--mono);
+  margin-bottom: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.config-req-legend {
+  font-family: var(--font);
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .field-error {
@@ -1007,7 +1073,8 @@ select.input-invalid {
   flex-direction: row;
   align-items: center;
   gap: 8px;
-  padding-top: 18px;
+  margin-top: 21px;
+  min-height: 34px;
 }
 
 .field-checkbox label {
@@ -1021,6 +1088,85 @@ select.input-invalid {
   flex-direction: column;
   gap: 8px;
   margin-bottom: 10px;
+}
+
+.portal-header-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bulk-portals-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bulk-portals-box textarea {
+  width: 100%;
+  min-height: 110px;
+  resize: vertical;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.bulk-portals-box textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.bulk-portals-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bulk-portals-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.cookies-editor-box {
+  margin-top: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cookies-editor-box textarea {
+  width: 100%;
+  min-height: 160px;
+  resize: vertical;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.cookies-editor-box textarea:focus {
+  outline: none;
+  border-color: var(--primary);
 }
 
 .portal-editor-row {
@@ -1106,7 +1252,8 @@ select.input-invalid {
   padding: 6px 0;
   font-family: var(--mono);
   font-size: 12px;
-  height: 540px;
+  flex: 1;
+  min-height: 260px;
   overflow-y: auto;
 }
 
@@ -1290,6 +1437,11 @@ select.input-invalid {
 .toast.toast-error { border-left-color: var(--danger); }
 
 @media (max-width: 860px) {
+  body {
+    height: auto;
+    min-height: 100vh;
+    overflow: auto;
+  }
   .layout {
     grid-template-columns: 1fr;
   }
@@ -1297,5 +1449,8 @@ select.input-invalid {
     border-right: none;
     border-bottom: 1px solid var(--border);
     max-height: 260px;
+  }
+  .log-console {
+    height: 65vh;
   }
 }

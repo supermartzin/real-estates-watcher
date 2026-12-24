@@ -514,36 +514,68 @@ async function loadConfig() {
   }
 }
 
+const PORTAL_MATCHERS = [
+  { needle: 'bazos.cz', name: 'Bazoš.cz' },
+  { needle: 'bezrealitky.cz', name: 'Bezrealitky.cz' },
+  { needle: 'bidli.cz', name: 'Bidli.cz' },
+  { needle: 'bravis.cz', name: 'Bravis.cz' },
+  { needle: 'ceskereality.cz', name: 'České Reality.cz' },
+  { needle: 'flatzone.cz', name: 'Flatzone.cz' },
+  { needle: 'mmreality.cz', name: 'M&M Reality.cz' },
+  { needle: 'realcity.cz', name: 'Realcity.cz' },
+  { needle: 'reality.idnes.cz', name: 'Reality.idnes.cz' },
+  { needle: 'remax-czech.cz', name: 'RE/MAX.cz' },
+  { needle: 'sreality.cz', name: 'Sreality.cz' }
+];
+
+function detectPortalNameClient(url) {
+  if (!url) return 'New';
+  const lower = url.toLowerCase();
+  for (const m of PORTAL_MATCHERS) {
+    if (lower.includes(m.needle)) return m.name;
+  }
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return 'Custom';
+  }
+}
+
+function createPortalEditorItem({ url = '', enabled = true, portalName = '' } = {}) {
+  const item = document.createElement('div');
+  item.className = 'portal-editor-item';
+  const badge = portalName || detectPortalNameClient(url);
+  item.innerHTML = `
+    <div class="portal-editor-row">
+      <input type="checkbox" class="portal-enabled" ${enabled !== false ? 'checked' : ''} title="Enable or comment out portal" />
+      <span class="pill pill-muted portal-badge">${escapeHtml(badge)}</span>
+      <input type="text" class="portal-url" value="${escapeHtml(url)}" placeholder="https://www.sreality.cz/..." />
+      <button type="button" class="btn btn-ghost btn-sm portal-remove">Remove</button>
+    </div>
+    <span class="field-error portal-error hidden"></span>
+  `;
+  item.querySelector('.portal-remove').addEventListener('click', () => {
+    item.remove();
+    validateConfigForm();
+  });
+  return item;
+}
+
 function renderPortalRows(portals) {
   const list = $('portalEditorList');
   if (!list) return;
-  list.innerHTML = portals
-    .map(
-      (p, idx) => `
-      <div class="portal-editor-item" data-idx="${idx}">
-        <div class="portal-editor-row">
-          <input type="checkbox" class="portal-enabled" ${p.enabled !== false ? 'checked' : ''} title="Enable or comment out portal" />
-          <span class="pill pill-muted portal-badge">${escapeHtml(p.portalName || 'Portal')}</span>
-          <input type="text" class="portal-url" value="${escapeHtml(p.url)}" placeholder="https://..." />
-          <button type="button" class="btn btn-ghost btn-sm portal-remove">Remove</button>
-        </div>
-        <span class="field-error portal-error hidden"></span>
-      </div>
-    `
-    )
-    .join('');
-
-  list.querySelectorAll('.portal-remove').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      btn.closest('.portal-editor-item').remove();
-      validateConfigForm();
-    });
-  });
+  const frag = document.createDocumentFragment();
+  for (const p of portals) {
+    frag.appendChild(createPortalEditorItem(p));
+  }
+  list.replaceChildren(frag);
 }
 
 function renderConfigForm() {
   const cfg = state.config;
-  $('configPathBar').textContent = state.configPath ? `File: ${state.configPath}` : '';
+  $('configPathBar').innerHTML = state.configPath
+    ? `<span>File: ${escapeHtml(state.configPath)}</span><span class="config-req-legend"><span class="req-star">*</span> Required (for enabled sections)</span>`
+    : `<span class="config-req-legend"><span class="req-star">*</span> Required (for enabled sections)</span>`;
   const form = $('configForm');
   if (!cfg) {
     form.innerHTML = `<div class="empty-state">Configuration could not be parsed.</div>`;
@@ -554,15 +586,20 @@ function renderConfigForm() {
 
   form.innerHTML = `
     <div class="config-section">
-      <div class="config-section-header"><h3>General &amp; Schedule</h3></div>
+      <div class="config-section-header">
+        <div class="config-section-title">
+          <h3>General &amp; Schedule</h3>
+          <code class="ini-section-tag">[general]</code>
+        </div>
+      </div>
       <div class="form-grid">
         <div class="field">
-          <label for="cfg_interval">Check interval (minutes)</label>
+          <label for="cfg_interval">Check interval (minutes)<span class="req-star" aria-hidden="true">*</span></label>
           <input type="number" id="cfg_interval" min="1" value="${escapeHtml(cfg.general.check_interval_minutes)}" />
         </div>
         <div class="field">
-          <label for="cfg_start_at">Start periodic check at (HH:mm:ss, optional)</label>
-          <input type="text" id="cfg_start_at" value="${escapeHtml(cfg.general.start_periodic_check_at)}" placeholder="08:00:00" />
+          <label for="cfg_start_at" title="Optional exact time of day in 24h HH:mm:ss format">Start periodic check at</label>
+          <input type="text" id="cfg_start_at" value="${escapeHtml(cfg.general.start_periodic_check_at)}" placeholder="HH:mm:ss (optional)" />
         </div>
         <div class="field field-checkbox">
           <input type="checkbox" id="cfg_startup" ${cfg.general.perform_check_on_startup ? 'checked' : ''} />
@@ -577,15 +614,34 @@ function renderConfigForm() {
 
     <div class="config-section">
       <div class="config-section-header">
-        <h3>Watched Portals</h3>
-        <button type="button" class="btn btn-secondary btn-sm" id="btnAddPortal">+ Add Portal URL</button>
+        <div class="config-section-title">
+          <h3>Watched Portals<span class="req-star" aria-hidden="true">*</span></h3>
+          <code class="ini-section-tag">[portals]</code>
+        </div>
+        <div class="portal-header-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnToggleBulkPortals">+ Bulk Add URLs</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnAddPortal">+ Add Portal URL</button>
+        </div>
+      </div>
+      <div class="bulk-portals-box hidden" id="bulkPortalsBox">
+        <textarea id="bulkPortalsInput" placeholder="Paste one URL per line (optional: prefix with ; to add disabled)&#10;https://reality.idnes.cz/s/prodej/byty/&#10;https://www.sreality.cz/hledani/prodej/byty"></textarea>
+        <div class="bulk-portals-footer">
+          <span class="muted" id="bulkPortalsStatus">Enter one URL per line.</span>
+          <div class="bulk-portals-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btnCancelBulkPortals">Cancel</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btnApplyBulkPortals" disabled>Add URLs</button>
+          </div>
+        </div>
       </div>
       <div class="portal-editor-list" id="portalEditorList"></div>
     </div>
 
     <div class="config-section">
       <div class="config-section-header">
-        <h3>Basic Filter ([basic])</h3>
+        <div class="config-section-title">
+          <h3>Basic Filter</h3>
+          <code class="ini-section-tag">[basic]</code>
+        </div>
         <label class="checkbox-inline"><input type="checkbox" id="cfg_basic_enabled" ${cfg.basic.enabled ? 'checked' : ''} /> Enabled</label>
       </div>
       <div class="form-grid">
@@ -609,19 +665,22 @@ function renderConfigForm() {
 
     <div class="config-section">
       <div class="config-section-header">
-        <h3>Persistent Storage ([storage])</h3>
+        <div class="config-section-title">
+          <h3>Persistent Storage</h3>
+          <code class="ini-section-tag">[storage]</code>
+        </div>
         <label class="checkbox-inline"><input type="checkbox" id="cfg_storage_enabled" ${cfg.storage.enabled ? 'checked' : ''} /> Enabled</label>
       </div>
       <div class="form-grid">
         <div class="field">
-          <label for="cfg_storage_provider">Provider</label>
+          <label for="cfg_storage_provider">Provider<span class="req-star req-storage" aria-hidden="true">*</span></label>
           <select id="cfg_storage_provider">
             <option value="Sqlite" ${String(cfg.storage.provider).toLowerCase() === 'sqlite' ? 'selected' : ''}>Sqlite</option>
             <option value="Json" ${String(cfg.storage.provider).toLowerCase() === 'json' ? 'selected' : ''}>Json</option>
           </select>
         </div>
         <div class="field">
-          <label for="cfg_storage_path">Database / JSON file path</label>
+          <label for="cfg_storage_path">Database / JSON file path<span class="req-star req-storage" aria-hidden="true">*</span></label>
           <input type="text" id="cfg_storage_path" value="${escapeHtml(cfg.storage.path)}" placeholder="/app/data/instance.db" />
         </div>
       </div>
@@ -629,12 +688,15 @@ function renderConfigForm() {
 
     <div class="config-section">
       <div class="config-section-header">
-        <h3>File Output Handler ([file])</h3>
+        <div class="config-section-title">
+          <h3>File Output Handler</h3>
+          <code class="ini-section-tag">[file]</code>
+        </div>
         <label class="checkbox-inline"><input type="checkbox" id="cfg_file_enabled" ${cfg.file.enabled ? 'checked' : ''} /> Enabled</label>
       </div>
       <div class="form-grid">
-        <div class="field"><label for="cfg_file_main">Main file path</label><input type="text" id="cfg_file_main" value="${escapeHtml(cfg.file.main_path)}" /></div>
-        <div class="field"><label for="cfg_file_new">New posts file path</label><input type="text" id="cfg_file_new" value="${escapeHtml(cfg.file.new_posts_path)}" /></div>
+        <div class="field"><label for="cfg_file_main">Main file path<span class="req-star req-file" aria-hidden="true">*</span></label><input type="text" id="cfg_file_main" value="${escapeHtml(cfg.file.main_path)}" /></div>
+        <div class="field"><label for="cfg_file_new">New posts file path<span class="req-star req-file-sep" aria-hidden="true">*</span></label><input type="text" id="cfg_file_new" value="${escapeHtml(cfg.file.new_posts_path)}" /></div>
         <div class="field">
           <label for="cfg_file_format">Print format</label>
           <select id="cfg_file_format">
@@ -651,21 +713,24 @@ function renderConfigForm() {
 
     <div class="config-section">
       <div class="config-section-header">
-        <h3>Email Notifications ([email])</h3>
+        <div class="config-section-title">
+          <h3>Email Notifications</h3>
+          <code class="ini-section-tag">[email]</code>
+        </div>
         <label class="checkbox-inline"><input type="checkbox" id="cfg_email_enabled" ${cfg.email.enabled ? 'checked' : ''} /> Enabled</label>
       </div>
       <div class="form-grid">
-        <div class="field"><label for="cfg_email_from">From</label><input type="text" id="cfg_email_from" value="${escapeHtml(cfg.email.from)}" /></div>
-        <div class="field"><label for="cfg_email_to">To (comma-separated)</label><input type="text" id="cfg_email_to" value="${escapeHtml((cfg.email.to ?? []).join(', '))}" /></div>
+        <div class="field"><label for="cfg_email_from">From<span class="req-star req-email" aria-hidden="true">*</span></label><input type="text" id="cfg_email_from" value="${escapeHtml(cfg.email.from)}" /></div>
+        <div class="field"><label for="cfg_email_to">To (comma-separated)<span class="req-star req-email" aria-hidden="true">*</span></label><input type="text" id="cfg_email_to" value="${escapeHtml((cfg.email.to ?? []).join(', '))}" /></div>
         <div class="field"><label for="cfg_email_cc">CC</label><input type="text" id="cfg_email_cc" value="${escapeHtml((cfg.email.cc ?? []).join(', '))}" /></div>
         <div class="field"><label for="cfg_email_bcc">BCC</label><input type="text" id="cfg_email_bcc" value="${escapeHtml((cfg.email.bcc ?? []).join(', '))}" /></div>
-        <div class="field"><label for="cfg_email_sender">Sender name</label><input type="text" id="cfg_email_sender" value="${escapeHtml(cfg.email.sender_name)}" /></div>
-        <div class="field"><label for="cfg_email_host">SMTP host</label><input type="text" id="cfg_email_host" value="${escapeHtml(cfg.email.smtp_server_host)}" /></div>
-        <div class="field"><label for="cfg_email_port">SMTP port</label><input type="number" id="cfg_email_port" value="${escapeHtml(cfg.email.smtp_server_port ?? '')}" /></div>
-        <div class="field"><label for="cfg_email_user">Username</label><input type="text" id="cfg_email_user" value="${escapeHtml(cfg.email.username)}" /></div>
+        <div class="field"><label for="cfg_email_sender">Sender name<span class="req-star req-email" aria-hidden="true">*</span></label><input type="text" id="cfg_email_sender" value="${escapeHtml(cfg.email.sender_name)}" /></div>
+        <div class="field"><label for="cfg_email_host">SMTP host<span class="req-star req-email" aria-hidden="true">*</span></label><input type="text" id="cfg_email_host" value="${escapeHtml(cfg.email.smtp_server_host)}" /></div>
+        <div class="field"><label for="cfg_email_port">SMTP port<span class="req-star req-email" aria-hidden="true">*</span></label><input type="number" id="cfg_email_port" value="${escapeHtml(cfg.email.smtp_server_port ?? '')}" /></div>
+        <div class="field"><label for="cfg_email_user">Username<span class="req-star req-email" aria-hidden="true">*</span></label><input type="text" id="cfg_email_user" value="${escapeHtml(cfg.email.username)}" /></div>
         <div class="field">
-          <label for="cfg_email_pass">Password ${cfg.email.hasPassword ? '(set — leave blank to keep)' : ''}</label>
-          <input type="password" id="cfg_email_pass" value="" placeholder="${cfg.email.hasPassword ? '•••••••• (unchanged)' : 'Enter password'}" autocomplete="new-password" />
+          <label for="cfg_email_pass" title="${cfg.email.hasPassword ? 'Password is set — leave blank to keep existing password' : 'SMTP login password'}">Password<span class="req-star req-email" aria-hidden="true">*</span></label>
+          <input type="password" id="cfg_email_pass" value="" placeholder="${cfg.email.hasPassword ? '•••••••• (leave blank to keep)' : 'Enter password'}" autocomplete="new-password" />
         </div>
         <div class="field field-checkbox">
           <input type="checkbox" id="cfg_email_tls" ${cfg.email.use_secure_connection ? 'checked' : ''} />
@@ -680,20 +745,40 @@ function renderConfigForm() {
 
     <div class="config-section">
       <div class="config-section-header">
-        <h3>Node.js Web Scraper ([nodejs])</h3>
-        <label class="checkbox-inline"><input type="checkbox" id="cfg_nodejs_enabled" ${cfg.nodejs.enabled ? 'checked' : ''} /> Enabled</label>
+        <div class="config-section-title">
+          <h3>Node.js Web Scraper</h3>
+          <code class="ini-section-tag">[nodejs]</code>
+        </div>
+        <div class="portal-header-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnToggleCookiesEditor">Edit / Paste Cookies JSON</button>
+          <label class="checkbox-inline"><input type="checkbox" id="cfg_nodejs_enabled" ${cfg.nodejs.enabled ? 'checked' : ''} /> Enabled</label>
+        </div>
       </div>
       <div class="form-grid">
-        <div class="field"><label for="cfg_nodejs_bin">Node executable (optional)</label><input type="text" id="cfg_nodejs_bin" value="${escapeHtml(cfg.nodejs.path_to_node_executable)}" /></div>
-        <div class="field"><label for="cfg_nodejs_script">Script path</label><input type="text" id="cfg_nodejs_script" value="${escapeHtml(cfg.nodejs.path_to_script)}" placeholder="./scraper/index.js" /></div>
-        <div class="field"><label for="cfg_nodejs_timeout">Timeout (seconds)</label><input type="number" id="cfg_nodejs_timeout" min="0" value="${escapeHtml(cfg.nodejs.page_scraping_timeout_seconds)}" /></div>
-        <div class="field"><label for="cfg_nodejs_cookies">Cookies file path</label><input type="text" id="cfg_nodejs_cookies" value="${escapeHtml(cfg.nodejs.path_to_cookies_file)}" placeholder="./scraper/cookies.json" /></div>
+        <div class="field"><label for="cfg_nodejs_bin" title="Absolute path to Node.js executable (optional)">Node executable</label><input type="text" id="cfg_nodejs_bin" value="${escapeHtml(cfg.nodejs.path_to_node_executable)}" placeholder="Default system node" /></div>
+        <div class="field"><label for="cfg_nodejs_script">Script path<span class="req-star req-nodejs" aria-hidden="true">*</span></label><input type="text" id="cfg_nodejs_script" value="${escapeHtml(cfg.nodejs.path_to_script)}" placeholder="./scraper/index.js" /></div>
+        <div class="field"><label for="cfg_nodejs_timeout">Timeout (seconds)<span class="req-star req-nodejs" aria-hidden="true">*</span></label><input type="number" id="cfg_nodejs_timeout" min="0" value="${escapeHtml(cfg.nodejs.page_scraping_timeout_seconds)}" /></div>
+        <div class="field"><label for="cfg_nodejs_cookies" title="Path to cookies JSON file (auto-created when saving JSON if left blank)">Cookies file path</label><input type="text" id="cfg_nodejs_cookies" value="${escapeHtml(cfg.nodejs.path_to_cookies_file)}" placeholder="./scraper/cookies.json" /></div>
+      </div>
+      <div class="cookies-editor-box hidden" id="cookiesEditorBox">
+        <textarea id="cookiesJsonInput" spellcheck="false" placeholder='[&#10;  {&#10;    "name": "euconsent-v2",&#10;    "value": "...",&#10;    "domain": ".sreality.cz",&#10;    "path": "/"&#10;  }&#10;]'></textarea>
+        <div class="bulk-portals-footer">
+          <span class="muted" id="cookiesJsonStatus">Paste a JSON array of Puppeteer cookies.</span>
+          <div class="bulk-portals-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btnFormatCookiesJson">Format JSON</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnCloseCookiesEditor">Close</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btnSaveCookiesJson" disabled>Save Cookies JSON</button>
+          </div>
+        </div>
       </div>
     </div>
 
     <div class="config-section">
       <div class="config-section-header">
-        <h3>Google Cloud Logging ([gcloud])</h3>
+        <div class="config-section-title">
+          <h3>Google Cloud Logging</h3>
+          <code class="ini-section-tag">[gcloud]</code>
+        </div>
         <label class="checkbox-inline"><input type="checkbox" id="cfg_gcloud_enabled" ${cfg.gcloud.enable_cloud_logging ? 'checked' : ''} /> Enabled</label>
       </div>
       <div class="form-grid">
@@ -708,24 +793,225 @@ function renderConfigForm() {
 
   $('btnAddPortal').addEventListener('click', () => {
     const list = $('portalEditorList');
-    const item = document.createElement('div');
-    item.className = 'portal-editor-item';
-    item.innerHTML = `
-      <div class="portal-editor-row">
-        <input type="checkbox" class="portal-enabled" checked />
-        <span class="pill pill-muted portal-badge">New</span>
-        <input type="text" class="portal-url" value="" placeholder="https://www.sreality.cz/..." />
-        <button type="button" class="btn btn-ghost btn-sm portal-remove">Remove</button>
-      </div>
-      <span class="field-error portal-error hidden"></span>
-    `;
-    item.querySelector('.portal-remove').addEventListener('click', () => {
-      item.remove();
-      validateConfigForm();
-    });
+    const item = createPortalEditorItem({ url: '', enabled: true, portalName: 'New' });
     list.appendChild(item);
     item.querySelector('.portal-url').focus();
     validateConfigForm();
+  });
+
+  const parseBulkLines = (raw) => {
+    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const valid = [];
+    const invalid = [];
+    for (const line of lines) {
+      let enabled = true;
+      let candidate = line;
+      if (candidate.startsWith(';') || candidate.startsWith('#')) {
+        enabled = false;
+        candidate = candidate.replace(/^[;#]+\s*/, '');
+      }
+      // Also strip optional INI "0=" prefix if pasted directly from a config.ini
+      candidate = candidate.replace(/^\d+\s*=\s*/, '');
+      try {
+        const u = new URL(candidate);
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          valid.push({ url: candidate, enabled });
+        } else {
+          invalid.push(line);
+        }
+      } catch {
+        invalid.push(line);
+      }
+    }
+    return { valid, invalid };
+  };
+
+  const updateBulkStatus = () => {
+    const textarea = $('bulkPortalsInput');
+    const statusEl = $('bulkPortalsStatus');
+    const applyBtn = $('btnApplyBulkPortals');
+    const { valid, invalid } = parseBulkLines(textarea.value);
+    if (valid.length === 0 && invalid.length === 0) {
+      statusEl.textContent = 'Enter one URL per line.';
+      statusEl.className = 'muted';
+      textarea.classList.remove('input-invalid');
+      applyBtn.disabled = true;
+    } else if (invalid.length > 0) {
+      statusEl.textContent = `${valid.length} valid, ${invalid.length} invalid URL ${invalid.length === 1 ? 'line' : 'lines'} (must start with http:// or https://).`;
+      statusEl.className = 'field-error';
+      textarea.classList.add('input-invalid');
+      applyBtn.disabled = true;
+    } else {
+      statusEl.textContent = `Ready to add ${valid.length} ${valid.length === 1 ? 'URL' : 'URLs'}.`;
+      statusEl.className = 'muted';
+      textarea.classList.remove('input-invalid');
+      applyBtn.disabled = false;
+    }
+  };
+
+  $('btnToggleBulkPortals').addEventListener('click', () => {
+    const box = $('bulkPortalsBox');
+    box.classList.toggle('hidden');
+    if (!box.classList.contains('hidden')) {
+      updateBulkStatus();
+      $('bulkPortalsInput').focus();
+    }
+  });
+
+  $('btnCancelBulkPortals').addEventListener('click', () => {
+    $('bulkPortalsInput').value = '';
+    $('bulkPortalsBox').classList.add('hidden');
+    updateBulkStatus();
+  });
+
+  $('bulkPortalsInput').addEventListener('input', (e) => {
+    e.stopPropagation();
+    updateBulkStatus();
+  });
+
+  $('btnApplyBulkPortals').addEventListener('click', () => {
+    const { valid, invalid } = parseBulkLines($('bulkPortalsInput').value);
+    if (invalid.length > 0 || valid.length === 0) return;
+
+    const list = $('portalEditorList');
+    const existingUrls = new Set(
+      [...list.querySelectorAll('.portal-url')].map((el) => el.value.trim()).filter(Boolean)
+    );
+
+    let addedCount = 0;
+    let skippedCount = 0;
+    for (const entry of valid) {
+      if (existingUrls.has(entry.url)) {
+        skippedCount += 1;
+        continue;
+      }
+      existingUrls.add(entry.url);
+      list.appendChild(createPortalEditorItem(entry));
+      addedCount += 1;
+    }
+
+    $('bulkPortalsInput').value = '';
+    $('bulkPortalsBox').classList.add('hidden');
+    updateBulkStatus();
+    validateConfigForm();
+
+    const msg =
+      skippedCount > 0
+        ? `Added ${addedCount} URL(s) (${skippedCount} duplicate skipped).`
+        : `Added ${addedCount} URL(s). Click Save Config to apply.`;
+    showToast(msg, 'success');
+  });
+
+  // Cookies JSON editor
+  const validateCookiesJson = () => {
+    const textarea = $('cookiesJsonInput');
+    const statusEl = $('cookiesJsonStatus');
+    const saveBtn = $('btnSaveCookiesJson');
+    const raw = textarea.value.trim();
+
+    if (!raw) {
+      statusEl.textContent = 'Paste a JSON array of Puppeteer cookies.';
+      statusEl.className = 'muted';
+      textarea.classList.remove('input-invalid');
+      saveBtn.disabled = true;
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        throw new Error('Root value must be a JSON array [...].');
+      }
+      for (let i = 0; i < parsed.length; i++) {
+        const c = parsed[i];
+        if (!c || typeof c !== 'object' || Array.isArray(c)) {
+          throw new Error(`Item #${i + 1} must be an object.`);
+        }
+        if (typeof c.name !== 'string' || !c.name.trim()) {
+          throw new Error(`Item #${i + 1} is missing a non-empty "name".`);
+        }
+        if (typeof c.value !== 'string') {
+          throw new Error(`Item #${i + 1} must have a string "value".`);
+        }
+        if (typeof c.domain !== 'string' && typeof c.url !== 'string') {
+          throw new Error(`Item #${i + 1} must have a "domain" or "url".`);
+        }
+      }
+      statusEl.textContent = `Valid JSON — ${parsed.length} ${parsed.length === 1 ? 'cookie' : 'cookies'} ready to save.`;
+      statusEl.className = 'muted';
+      textarea.classList.remove('input-invalid');
+      saveBtn.disabled = false;
+      return parsed;
+    } catch (err) {
+      statusEl.textContent = err.message;
+      statusEl.className = 'field-error';
+      textarea.classList.add('input-invalid');
+      saveBtn.disabled = true;
+      return null;
+    }
+  };
+
+  $('btnToggleCookiesEditor').addEventListener('click', async () => {
+    const box = $('cookiesEditorBox');
+    const opening = box.classList.contains('hidden');
+    box.classList.toggle('hidden');
+    if (!opening) return;
+
+    const statusEl = $('cookiesJsonStatus');
+    statusEl.textContent = 'Loading cookies file…';
+    statusEl.className = 'muted';
+    try {
+      const res = await api(`/api/instances/${encodeURIComponent(state.selectedId)}/cookies`);
+      $('cookiesJsonInput').value = res.content || '';
+      validateCookiesJson();
+      $('cookiesJsonInput').focus();
+    } catch (err) {
+      statusEl.textContent = `Could not load cookies: ${err.message}`;
+      statusEl.className = 'field-error';
+    }
+  });
+
+  $('btnCloseCookiesEditor').addEventListener('click', () => {
+    $('cookiesEditorBox').classList.add('hidden');
+  });
+
+  $('cookiesJsonInput').addEventListener('input', (e) => {
+    e.stopPropagation();
+    validateCookiesJson();
+  });
+
+  $('btnFormatCookiesJson').addEventListener('click', () => {
+    const parsed = validateCookiesJson();
+    if (parsed) {
+      $('cookiesJsonInput').value = JSON.stringify(parsed, null, 2);
+      validateCookiesJson();
+    }
+  });
+
+  $('btnSaveCookiesJson').addEventListener('click', async () => {
+    if (!validateCookiesJson()) return;
+    const cookiesPathInput = $('cfg_nodejs_cookies');
+    const targetPath = cookiesPathInput.value.trim();
+    try {
+      const res = await api(`/api/instances/${encodeURIComponent(state.selectedId)}/cookies`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          content: $('cookiesJsonInput').value,
+          path: targetPath
+        })
+      });
+      $('cookiesJsonInput').value = res.content;
+      validateCookiesJson();
+      if (!targetPath && res.path) {
+        cookiesPathInput.value = res.path;
+        validateConfigForm();
+        showToast(`Saved ${res.count} cookie(s) to ${res.path}. Click Save Config to link it.`, 'success');
+      } else {
+        showToast(`Saved ${res.count} cookie(s) to ${res.path}.`, 'success');
+      }
+    } catch (err) {
+      showToast(`Failed to save cookies: ${err.message}`, 'error');
+    }
   });
 
   // Wire real-time validation across all configuration inputs
@@ -786,8 +1072,10 @@ function validateConfigForm() {
   // [portals]
   document.querySelectorAll('#portalEditorList .portal-editor-item').forEach((item) => {
     const urlInput = item.querySelector('.portal-url');
+    const badgeEl = item.querySelector('.portal-badge');
     const errEl = item.querySelector('.portal-error');
     const val = urlInput.value.trim();
+    if (badgeEl) badgeEl.textContent = detectPortalNameClient(val);
     let msg = '';
     if (val) {
       try {
@@ -840,6 +1128,15 @@ function validateConfigForm() {
         ? 'Max floor area must be >= Min floor area.'
         : ''
   );
+
+  const toggleReqStars = (selector, visible) => {
+    form.querySelectorAll(selector).forEach((el) => el.classList.toggle('hidden', !visible));
+  };
+  toggleReqStars('.req-storage', Boolean($('cfg_storage_enabled')?.checked));
+  toggleReqStars('.req-file', Boolean($('cfg_file_enabled')?.checked));
+  toggleReqStars('.req-file-sep', Boolean($('cfg_file_enabled')?.checked && $('cfg_file_sep')?.checked));
+  toggleReqStars('.req-email', Boolean($('cfg_email_enabled')?.checked));
+  toggleReqStars('.req-nodejs', Boolean($('cfg_nodejs_enabled')?.checked));
 
   // [storage]
   const storageEnabled = Boolean($('cfg_storage_enabled')?.checked);

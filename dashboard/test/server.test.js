@@ -134,6 +134,27 @@ enabled=false
     assert.ok(diskIni.includes('check_interval_minutes=25'));
     assert.ok(diskIni.includes('password=keep-me-secret'));
 
+    // 4b. Direct Cookies JSON validation & persistence
+    const badCookiesRes = await fetch(`${baseUrl}/api/instances/demo/cookies`, {
+      method: 'PUT',
+      headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: '{"not":"an array"}' })
+    });
+    assert.equal(badCookiesRes.status, 400);
+
+    const validCookies = JSON.stringify([
+      { name: 'euconsent-v2', value: 'abc123', domain: '.sreality.cz', path: '/' }
+    ]);
+    const saveCookiesRes = await fetch(`${baseUrl}/api/instances/demo/cookies`, {
+      method: 'PUT',
+      headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: validCookies })
+    });
+    assert.equal(saveCookiesRes.status, 200);
+    const saveCookiesJson = await saveCookiesRes.json();
+    assert.equal(saveCookiesJson.count, 1);
+    assert.ok(fs.existsSync(saveCookiesJson.resolvedPath));
+
     // 5. Graceful stop via stdin 'exit'
     const stopRes = await fetch(`${baseUrl}/api/instances/demo/stop`, {
       method: 'POST',

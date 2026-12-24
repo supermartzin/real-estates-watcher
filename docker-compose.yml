@@ -24,7 +24,7 @@ services:
       # Mounted read-write so you can edit configs from the dashboard UI.
       - ./instances:/app/instances
       - ./dashboard-data:/app/dashboard-data
-      - ./cookies.json:/app/scraper/cookies.json:ro
+      - ./cookies.json:/app/scraper/cookies.json
       # Persist seen ads when [storage] is enabled (e.g. path=/app/data/brno.db)
       - ./data:/app/data
       # Save file output when [file] is enabled (e.g. main_path=/app/output/brno.txt)

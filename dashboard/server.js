@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createBasicAuth } from './lib/auth.js';
 import { StatsStore } from './lib/stats-store.js';
@@ -287,6 +288,98 @@ export function createDashboardApp(options = {}) {
         }
         if (method === 'GET' && action === 'logs') {
           return sendJson(res, 200, { logs: processManager.getLogs(id) });
+        }
+        if (method === 'GET' && action === 'cookies') {
+          const rawPath = entry.config?.nodejs?.path_to_cookies_file?.trim() || '';
+          if (!rawPath) {
+            return sendJson(res, 200, { path: '', resolvedPath: null, exists: false, content: '' });
+          }
+          const resolvedPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(watcherCwd, rawPath);
+          if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+            return sendJson(res, 200, { path: rawPath, resolvedPath, exists: false, content: '' });
+          }
+          try {
+            const content = fs.readFileSync(resolvedPath, 'utf8');
+            return sendJson(res, 200, { path: rawPath, resolvedPath, exists: true, content });
+          } catch (err) {
+            return sendJson(res, 500, { error: `Failed to read cookies file: ${err.message}` });
+          }
+        }
+        if (method === 'PUT' && action === 'cookies') {
+          const body = await readJsonBody(req);
+          const rawContent = typeof body.content === 'string' ? body.content.trim() : '';
+          if (!rawContent) {
+            return sendJson(res, 400, { error: 'Cookies JSON content cannot be empty.' });
+          }
+
+          let parsed;
+          try {
+            parsed = JSON.parse(rawContent);
+          } catch (err) {
+            return sendJson(res, 400, { error: `Invalid JSON: ${err.message}` });
+          }
+
+          if (!Array.isArray(parsed)) {
+            return sendJson(res, 400, { error: 'Cookies JSON must be an array of cookie objects (e.g. [{ "name": "...", "value": "...", "domain": "..." }]).' });
+          }
+          for (let i = 0; i < parsed.length; i++) {
+            const c = parsed[i];
+            if (!c || typeof c !== 'object' || Array.isArray(c)) {
+              return sendJson(res, 400, { error: `Cookie at index ${i} must be an object.` });
+            }
+            if (typeof c.name !== 'string' || !c.name.trim()) {
+              return sendJson(res, 400, { error: `Cookie at index ${i} is missing a non-empty "name".` });
+            }
+            if (typeof c.value !== 'string') {
+              return sendJson(res, 400, { error: `Cookie at index ${i} must have a string "value".` });
+            }
+            if (typeof c.domain !== 'string' && typeof c.url !== 'string') {
+              return sendJson(res, 400, { error: `Cookie at index ${i} must have a "domain" or "url".` });
+            }
+          }
+
+          const requestedPath =
+            (typeof body.path === 'string' ? body.path.trim() : '') ||
+            entry.config?.nodejs?.path_to_cookies_file?.trim() ||
+            '';
+          const safeId = Buffer.from(id, 'utf8').toString('base64url');
+          const defaultPath = path.join(dataDir, 'cookies', `${safeId}.json`);
+          const targetPath = requestedPath
+            ? (path.isAbsolute(requestedPath) ? requestedPath : path.resolve(watcherCwd, requestedPath))
+            : defaultPath;
+          const displayPath = requestedPath || defaultPath;
+
+          try {
+            const dir = path.dirname(targetPath);
+            fs.mkdirSync(dir, { recursive: true });
+            const formatted = JSON.stringify(parsed, null, 2) + '\n';
+            const tmpPath = path.join(dir, `.${path.basename(targetPath)}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+            try {
+              fs.writeFileSync(tmpPath, formatted, 'utf8');
+              fs.renameSync(tmpPath, targetPath);
+            } catch (writeErr) {
+              try {
+                if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+              } catch {
+                // ignore
+              }
+              throw writeErr;
+            }
+            return sendJson(res, 200, {
+              saved: true,
+              path: displayPath,
+              resolvedPath: targetPath,
+              count: parsed.length,
+              content: formatted
+            });
+          } catch (err) {
+            const isReadOnly = err.code === 'EROFS' || err.code === 'EACCES' || err.code === 'EPERM';
+            const statusCode = isReadOnly ? 403 : 500;
+            const message = isReadOnly
+              ? `Cookies file is read-only (${err.code}). Mount cookies.json read-write or clear the path to store in dashboard-data.`
+              : `Failed to save cookies file: ${err.message}`;
+            return sendJson(res, statusCode, { error: message });
+          }
         }
       }
 
