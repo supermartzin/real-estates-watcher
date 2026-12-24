@@ -16,6 +16,9 @@
 **/charts
 **/configs/*.ini
 RealEstatesWatcher.UI.Console/config.ini
+instances/
+dashboard-data/
+dashboard/test/
 **/cookies.json
 **/docker-compose*
 **/Dockerfile*

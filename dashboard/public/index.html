@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Real Estates Watcher — Dashboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">🏠</span>
+        <div>
+          <h1>Real Estates Watcher</h1>
+          <span class="subtitle">Instance Control Dashboard</span>
+        </div>
+      </div>
+      <div class="global-stats" id="globalStats">
+        <span class="pill pill-muted">0 / 0 running</span>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="sse-indicator" id="sseIndicator" title="Live updates connection">● Connecting…</span>
+      <button class="btn btn-secondary" id="btnReload" type="button" title="Rescan instances directory">Reload Configs</button>
+      <button class="btn btn-success" id="btnStartAll" type="button">Start All</button>
+      <button class="btn btn-danger" id="btnStopAll" type="button">Stop All</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-title-group">
+          <h2>Instances</h2>
+          <span class="count-badge" id="instanceCount">0</span>
+        </div>
+        <button class="btn btn-primary btn-sm" id="btnShowAddInstance" type="button" title="Register an existing config.ini path">+ Add</button>
+      </div>
+      <form class="add-instance-form hidden" id="addInstanceForm">
+        <input type="text" id="newInstancePath" placeholder="Path to config.ini (e.g. /app/configs/brno.ini)" required />
+        <input type="text" id="newInstanceName" placeholder="Display name (optional)" />
+        <div class="add-instance-actions">
+          <button class="btn btn-primary btn-sm" type="submit">Add Instance</button>
+          <button class="btn btn-ghost btn-sm" id="btnCancelAddInstance" type="button">Cancel</button>
+        </div>
+      </form>
+      <div class="instance-list" id="instanceList">
+        <div class="empty-state">Loading instances…</div>
+      </div>
+    </aside>
+
+    <main class="main-panel" id="mainPanel">
+      <div class="empty-hero" id="emptySelection">
+        <h2>Select an instance</h2>
+        <p>Choose a watcher instance on the left to view run statistics, browse downloaded ads, edit configuration, or inspect live logs.</p>
+      </div>
+
+      <section class="instance-detail hidden" id="instanceDetail">
+        <div class="detail-header">
+          <div class="detail-title-group">
+            <div class="title-row">
+              <h2 id="detailName"></h2>
+              <span class="status-badge" id="detailStatus">stopped</span>
+              <span class="pill pill-warn hidden" id="detailDirtyBadge">Restart needed to apply config</span>
+            </div>
+            <div class="meta-row" id="detailMeta"></div>
+            <div class="info-banner hidden" id="detailExternalBanner"></div>
+            <div class="error-banner hidden" id="detailError"></div>
+          </div>
+          <div class="detail-actions">
+            <button class="btn btn-primary hidden" id="btnAdopt" type="button" title="Stop external process and restart under dashboard control">Adopt</button>
+            <button class="btn btn-success" id="btnStart" type="button">Start</button>
+            <button class="btn btn-danger" id="btnStop" type="button">Stop</button>
+            <button class="btn btn-secondary" id="btnRestart" type="button">Restart</button>
+            <button class="btn btn-ghost hidden" id="btnUnregister" type="button" title="Remove from dashboard (keeps config file on disk)">Remove</button>
+          </div>
+        </div>
+
+        <nav class="tabs" role="tablist">
+          <button class="tab active" data-tab="stats" role="tab" aria-selected="true">Run Statistics</button>
+          <button class="tab" data-tab="ads" role="tab" aria-selected="false">Downloaded Ads</button>
+          <button class="tab" data-tab="config" role="tab" aria-selected="false">Configuration</button>
+          <button class="tab" data-tab="logs" role="tab" aria-selected="false">Live Logs</button>
+        </nav>
+
+        <!-- TAB 1: RUN STATISTICS -->
+        <div class="tab-panel active" id="tab-stats">
+          <div class="kpi-grid" id="statsKpis"></div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Ads Downloaded per Portal (Single Run Breakdown)</h3>
+              <button class="btn btn-ghost btn-sm" id="btnClearStats" type="button">Clear History</button>
+            </div>
+            <div id="portalStatsContainer" class="portal-stats-grid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Run History</h3>
+              <span class="muted" id="runHistoryCount"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Type</th>
+                    <th>Duration</th>
+                    <th>Portals (Downloaded Ads)</th>
+                    <th>Total</th>
+                    <th>New</th>
+                    <th>Errors</th>
+                  </tr>
+                </thead>
+                <tbody id="runHistoryBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: DOWNLOADED ADS -->
+        <div class="tab-panel" id="tab-ads">
+          <div class="ads-toolbar">
+            <input type="search" id="adsSearch" placeholder="Search title, address, description…" />
+            <select id="adsPortalFilter"><option value="">All portals</option></select>
+            <select id="adsLayoutFilter"><option value="">All layouts</option></select>
+            <input type="number" id="adsMinPrice" placeholder="Min price" min="0" />
+            <input type="number" id="adsMaxPrice" placeholder="Max price" min="0" />
+            <select id="adsSort">
+              <option value="newest">Newest first</option>
+              <option value="priceAsc">Price: Low → High</option>
+              <option value="priceDesc">Price: High → Low</option>
+            </select>
+            <button class="btn btn-secondary" id="btnRefreshAds" type="button">Refresh</button>
+          </div>
+          <div class="ads-meta-bar" id="adsMetaBar"></div>
+          <div class="ads-grid" id="adsList"></div>
+          <div class="pagination" id="adsPagination"></div>
+        </div>
+
+        <!-- TAB 3: CONFIGURATION -->
+        <div class="tab-panel" id="tab-config">
+          <div class="config-path-bar" id="configPathBar"></div>
+          <form id="configForm" class="config-form"></form>
+          <div class="config-save-bar">
+            <span class="muted" id="configSaveHint">Changes are written directly to the instance INI file.</span>
+            <div class="config-save-actions">
+              <button class="btn btn-ghost" id="btnResetConfig" type="button">Reset</button>
+              <button class="btn btn-primary" id="btnSaveConfig" type="button">Save Config</button>
+              <button class="btn btn-success hidden" id="btnSaveAndRestart" type="button">Save &amp; Restart</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: LIVE LOGS -->
+        <div class="tab-panel" id="tab-logs">
+          <div class="logs-toolbar">
+            <select id="logLevelFilter">
+              <option value="ALL">All levels</option>
+              <option value="DEBUG">DEBUG</option>
+              <option value="INFO">INFO</option>
+              <option value="WARN">WARN</option>
+              <option value="ERROR">ERROR / FATAL</option>
+            </select>
+            <input type="search" id="logSearch" placeholder="Filter log output…" />
+            <label class="checkbox-inline">
+              <input type="checkbox" id="logAutoScroll" checked /> Auto-scroll
+            </label>
+            <button class="btn btn-ghost btn-sm" id="btnClearLogView" type="button">Clear View</button>
+          </div>
+          <div class="log-console" id="logConsole"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

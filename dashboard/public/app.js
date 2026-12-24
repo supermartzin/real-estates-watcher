@@ -1,0 +1,1036 @@
+const ALLOWED_LAYOUTS = [
+  '1+1', '1+kk', '2+1', '2+kk', '3+1', '3+kk', '4+1', '4+kk', '5+1', '5+kk'
+];
+
+const state = {
+  instances: [],
+  selectedId: null,
+  activeTab: 'stats',
+  stats: null,
+  ads: null,
+  adsPage: 1,
+  config: null,
+  configPath: '',
+  logs: []
+};
+
+const $ = (id) => document.getElementById(id);
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function formatDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString();
+}
+
+function formatDuration(ms) {
+  if (!ms || ms < 1000) return `${ms ?? 0} ms`;
+  const sec = (ms / 1000).toFixed(1);
+  return `${sec} s`;
+}
+
+function formatPrice(price, currency) {
+  if (!price) return 'Price on request';
+  const formatted = new Intl.NumberFormat('cs-CZ').format(price);
+  return `${formatted} ${currency || ''}`.trim();
+}
+
+function showToast(message, type = 'info') {
+  const container = $('toastContainer');
+  const el = document.createElement('div');
+  el.className = `toast toast-${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
+    ...options
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+// ---------- Sidebar & Global ----------
+
+function renderGlobalStats() {
+  const running = state.instances.filter(
+    (i) => i.status === 'running' || i.status === 'starting' || i.status === 'external'
+  ).length;
+  const total = state.instances.length;
+  $('globalStats').innerHTML = `<span class="pill ${running > 0 ? 'pill-primary' : 'pill-muted'}">${running} / ${total} running</span>`;
+  $('instanceCount').textContent = String(total);
+}
+
+function renderInstanceList() {
+  renderGlobalStats();
+  const container = $('instanceList');
+  if (state.instances.length === 0) {
+    container.innerHTML = `<div class="empty-state">No instances found.<br/>Mount <code>config.ini</code> files under <code>instances/</code>.</div>`;
+    return;
+  }
+
+  container.innerHTML = state.instances
+    .map((inst) => {
+      const isOn = inst.status === 'running' || inst.status === 'starting' || inst.status === 'external';
+      const isSelected = inst.id === state.selectedId;
+      const lastTotal = inst.lastRun ? `${inst.lastRun.totalDownloaded} ads last run` : 'No runs yet';
+      return `
+        <div class="instance-card ${isSelected ? 'selected' : ''}" data-id="${escapeHtml(inst.id)}">
+          <div class="instance-card-top">
+            <span class="instance-name" title="${escapeHtml(inst.name)}">${escapeHtml(inst.name)}</span>
+            <label class="switch" title="${isOn ? 'Stop instance' : 'Start instance'}">
+              <input type="checkbox" class="instance-toggle" data-id="${escapeHtml(inst.id)}" ${isOn ? 'checked' : ''} ${inst.status === 'stopping' ? 'disabled' : ''} />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="instance-card-meta">
+            <span class="status-badge status-${escapeHtml(inst.status)}">${escapeHtml(inst.status)}</span>
+            <span>${inst.activePortalsCount} portal(s)</span>
+            <span>• ${escapeHtml(lastTotal)}</span>
+            ${inst.configDirty ? '<span class="pill pill-warn">Restart needed</span>' : ''}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  container.querySelectorAll('.instance-card').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('.switch')) return;
+      selectInstance(card.dataset.id);
+    });
+  });
+
+  container.querySelectorAll('.instance-toggle').forEach((toggle) => {
+    toggle.addEventListener('change', async (e) => {
+      e.stopPropagation();
+      const id = toggle.dataset.id;
+      const wantStart = toggle.checked;
+      toggle.disabled = true;
+      try {
+        await api(`/api/instances/${encodeURIComponent(id)}/${wantStart ? 'start' : 'stop'}`, { method: 'POST' });
+        showToast(`${wantStart ? 'Started' : 'Stopped'} ${id}`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+        toggle.checked = !wantStart;
+      } finally {
+        toggle.disabled = false;
+      }
+    });
+  });
+}
+
+// ---------- Instance Detail Header ----------
+
+function getSelectedInstance() {
+  return state.instances.find((i) => i.id === state.selectedId) ?? null;
+}
+
+function renderDetailHeader() {
+  const inst = getSelectedInstance();
+  if (!inst) {
+    $('emptySelection').classList.remove('hidden');
+    $('instanceDetail').classList.add('hidden');
+    return;
+  }
+
+  $('emptySelection').classList.add('hidden');
+  $('instanceDetail').classList.remove('hidden');
+
+  $('detailName').textContent = inst.name;
+  const badge = $('detailStatus');
+  badge.textContent = inst.status;
+  badge.className = `status-badge status-${inst.status}`;
+
+  $('detailDirtyBadge').classList.toggle('hidden', !inst.configDirty);
+
+  const metaParts = [
+    inst.pid ? `PID: ${inst.pid}` : null,
+    inst.checkIntervalMinutes ? `Interval: ${inst.checkIntervalMinutes} min` : null,
+    `${inst.activePortalsCount} active / ${inst.totalPortalsCount} total portals`,
+    inst.nextCheckAt ? `Next check: ${inst.nextCheckAt}` : null,
+    inst.startedAt && (inst.status === 'running' || inst.status === 'starting')
+      ? `Started: ${formatDateTime(inst.startedAt)}`
+      : null
+  ].filter(Boolean);
+  $('detailMeta').innerHTML = metaParts.map((p) => `<span>${escapeHtml(p)}</span>`).join('');
+
+  const extBanner = $('detailExternalBanner');
+  if (inst.isExternal) {
+    extBanner.textContent = `Running externally (PID ${inst.externalPid}) — config loaded from its --config argument. Click "Adopt" to restart it under dashboard control for live logs & run statistics.`;
+    extBanner.classList.remove('hidden');
+  } else {
+    extBanner.classList.add('hidden');
+  }
+
+  const errMsg = inst.configError || inst.lastError;
+  const errEl = $('detailError');
+  if (errMsg) {
+    errEl.textContent = errMsg;
+    errEl.classList.remove('hidden');
+  } else {
+    errEl.classList.add('hidden');
+  }
+
+  const isRunning = inst.status === 'running' || inst.status === 'starting';
+  const isExternal = Boolean(inst.isExternal);
+  $('btnAdopt').classList.toggle('hidden', !isExternal);
+  $('btnStart').disabled = isRunning || isExternal || inst.status === 'stopping';
+  $('btnStop').disabled = !isRunning && !isExternal;
+  $('btnRestart').disabled = !isRunning && !isExternal;
+  $('btnUnregister').classList.toggle('hidden', inst.source !== 'registered');
+  $('btnSaveAndRestart').classList.toggle('hidden', !isRunning);
+}
+
+// ---------- Tab 1: Stats ----------
+
+async function loadStats() {
+  if (!state.selectedId) return;
+  try {
+    state.stats = await api(`/api/instances/${encodeURIComponent(state.selectedId)}/stats?limit=100`);
+    renderStats();
+  } catch (err) {
+    showToast(`Failed to load stats: ${err.message}`, 'error');
+  }
+}
+
+function renderStats() {
+  const stats = state.stats;
+  if (!stats) return;
+
+  const lastTotal = stats.lastRun ? stats.lastRun.totalDownloaded : '—';
+  $('statsKpis').innerHTML = `
+    <div class="kpi-card"><div class="kpi-label">Total Runs Recorded</div><div class="kpi-value">${stats.totalRuns}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Last Run Downloaded</div><div class="kpi-value">${lastTotal}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Avg Downloaded / Run</div><div class="kpi-value">${stats.avgDownloadedPerRun}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Total Portal Errors</div><div class="kpi-value" style="color:${stats.totalErrors > 0 ? '#f87171' : 'inherit'}">${stats.totalErrors}</div></div>
+  `;
+
+  const portalContainer = $('portalStatsContainer');
+  if (!stats.byPortal || stats.byPortal.length === 0) {
+    portalContainer.innerHTML = `<div class="empty-state">No portal run statistics recorded yet. Start the instance to collect run metrics from its output.</div>`;
+  } else {
+    portalContainer.innerHTML = stats.byPortal
+      .map((p) => {
+        const maxVal = Math.max(1, ...p.history.map((h) => h.count));
+        const bars = p.history
+          .map((h) => {
+            const pct = Math.max(8, Math.round((h.count / maxVal) * 100));
+            const title = `${formatDateTime(h.timestamp)}: ${h.count} ads${h.errors ? ` (${h.errors} error)` : ''}`;
+            return `<div class="spark-bar ${h.errors ? 'has-error' : ''}" style="height:${pct}%" title="${escapeHtml(title)}"></div>`;
+          })
+          .join('');
+        return `
+          <div class="portal-stat-card">
+            <div class="portal-stat-top">
+              <span class="portal-stat-name">${escapeHtml(p.portalName)}</span>
+              <span class="pill ${p.errorCount > 0 ? 'pill-danger' : 'pill-primary'}">Last: ${p.lastCount}</span>
+            </div>
+            <div class="portal-stat-numbers">
+              <span>Avg: <strong>${p.avgCount}</strong></span>
+              <span>Min: <strong>${p.minCount}</strong></span>
+              <span>Max: <strong>${p.maxCount}</strong></span>
+              <span>Runs: <strong>${p.runsCount}</strong></span>
+              ${p.errorCount > 0 ? `<span style="color:#f87171">Errors: <strong>${p.errorCount}</strong></span>` : ''}
+            </div>
+            <div class="sparkline">${bars}</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  $('runHistoryCount').textContent = `Showing ${stats.runs.length} of ${stats.totalRuns} runs`;
+  const tbody = $('runHistoryBody');
+  if (stats.runs.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-state">No completed runs yet.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = stats.runs
+    .map((run) => {
+      const portalChips = Object.entries(run.portals ?? {})
+        .map(([name, info]) => {
+          const hasErr = (info.errors?.length ?? 0) > 0;
+          const multi = info.scrapes?.length > 1 ? ` (${info.scrapes.join('+')})` : '';
+          return `<span class="portal-chip ${hasErr ? 'chip-error' : ''}">${escapeHtml(name)}: <strong>${info.count}</strong>${escapeHtml(multi)}</span>`;
+        })
+        .join('');
+      const errCount = run.errors?.length ?? 0;
+      return `
+        <tr>
+          <td>${escapeHtml(formatDateTime(run.finishedAt || run.startedAt))}</td>
+          <td><span class="pill pill-muted">${escapeHtml(run.type)}</span></td>
+          <td>${escapeHtml(formatDuration(run.durationMs))}</td>
+          <td><div class="portal-chips">${portalChips || '<span class="muted">—</span>'}</div></td>
+          <td><strong>${run.totalDownloaded}</strong></td>
+          <td>${run.newPostsProcessed ?? 0}</td>
+          <td>${errCount > 0 ? `<span class="pill pill-danger">${errCount}</span>` : '<span class="muted">0</span>'}</td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+// ---------- Tab 2: Downloaded Ads ----------
+
+async function loadAds(resetPage = false) {
+  if (!state.selectedId) return;
+  if (resetPage) state.adsPage = 1;
+
+  const params = new URLSearchParams({
+    page: String(state.adsPage),
+    pageSize: '30',
+    sort: $('adsSort').value
+  });
+  if ($('adsSearch').value.trim()) params.set('search', $('adsSearch').value.trim());
+  if ($('adsPortalFilter').value) params.set('portal', $('adsPortalFilter').value);
+  if ($('adsLayoutFilter').value) params.set('layout', $('adsLayoutFilter').value);
+  if ($('adsMinPrice').value) params.set('minPrice', $('adsMinPrice').value);
+  if ($('adsMaxPrice').value) params.set('maxPrice', $('adsMaxPrice').value);
+
+  try {
+    state.ads = await api(`/api/instances/${encodeURIComponent(state.selectedId)}/ads?${params}`);
+    renderAds();
+  } catch (err) {
+    showToast(`Failed to load ads: ${err.message}`, 'error');
+  }
+}
+
+function syncSelectOptions(selectEl, values, placeholder) {
+  const current = selectEl.value;
+  selectEl.innerHTML = `<option value="">${placeholder}</option>` + values.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
+  if (values.includes(current)) selectEl.value = current;
+}
+
+function renderAds() {
+  const ads = state.ads;
+  if (!ads) return;
+
+  syncSelectOptions($('adsPortalFilter'), ads.portals ?? [], 'All portals');
+  syncSelectOptions($('adsLayoutFilter'), ads.layouts ?? [], 'All layouts');
+
+  const sourceLabel =
+    ads.source === 'none'
+      ? 'No storage or file handler enabled in config.ini'
+      : `Source: ${ads.source.toUpperCase()} (${ads.sourcePath || ''})${ads.missing ? ' — file not created yet' : ''}`;
+  $('adsMetaBar').innerHTML = `
+    <span>${escapeHtml(sourceLabel)}</span>
+    <span>Showing ${ads.items.length} of ${ads.total} matching ads (${ads.totalUnfiltered} total)</span>
+  `;
+
+  const list = $('adsList');
+  if (ads.error) {
+    list.innerHTML = `<div class="error-banner">${escapeHtml(ads.error)}</div>`;
+  } else if (ads.items.length === 0) {
+    list.innerHTML = `<div class="empty-state">No downloaded ads found for the current filters.</div>`;
+  } else {
+    list.innerHTML = ads.items
+      .map((ad) => {
+        const img = ad.imageUrl
+          ? `<img class="ad-thumb" src="${escapeHtml(ad.imageUrl)}" alt="" loading="lazy" onerror="this.remove()" />`
+          : '';
+        const area = ad.floorArea ? `${ad.floorArea} m²` : null;
+        const fees = ad.additionalFees ? `+ ${formatPrice(ad.additionalFees, ad.currency)} fees` : null;
+        return `
+          <article class="ad-card">
+            ${img}
+            <div class="ad-body">
+              <div class="ad-top">
+                <span class="pill pill-primary">${escapeHtml(ad.adsPortalName)}</span>
+                <span class="ad-price">${escapeHtml(formatPrice(ad.price, ad.currency))}</span>
+              </div>
+              <a class="ad-title" href="${escapeHtml(ad.webUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ad.title || ad.webUrl)}</a>
+              <div class="ad-details">
+                ${ad.layout ? `<span>${escapeHtml(ad.layout)}</span>` : ''}
+                ${area ? `<span>• ${escapeHtml(area)}</span>` : ''}
+                ${fees ? `<span>• ${escapeHtml(fees)}</span>` : ''}
+                ${ad.priceComment ? `<span>• ${escapeHtml(ad.priceComment)}</span>` : ''}
+              </div>
+              ${ad.address ? `<div class="ad-address">📍 ${escapeHtml(ad.address)}</div>` : ''}
+              ${ad.firstSeenAtUtc ? `<div class="muted" style="font-size:11px;margin-top:auto">Seen: ${escapeHtml(formatDateTime(ad.firstSeenAtUtc))}</div>` : ''}
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  }
+
+  $('adsPagination').innerHTML =
+    ads.totalPages > 1
+      ? `
+        <button class="btn btn-secondary btn-sm" id="btnAdsPrev" ${ads.page <= 1 ? 'disabled' : ''}>Previous</button>
+        <span class="muted">Page ${ads.page} of ${ads.totalPages}</span>
+        <button class="btn btn-secondary btn-sm" id="btnAdsNext" ${ads.page >= ads.totalPages ? 'disabled' : ''}>Next</button>
+      `
+      : '';
+
+  $('btnAdsPrev')?.addEventListener('click', () => {
+    state.adsPage = Math.max(1, state.adsPage - 1);
+    loadAds(false);
+  });
+  $('btnAdsNext')?.addEventListener('click', () => {
+    state.adsPage = Math.min(ads.totalPages, state.adsPage + 1);
+    loadAds(false);
+  });
+}
+
+// ---------- Tab 3: Configuration Editor ----------
+
+async function loadConfig() {
+  if (!state.selectedId) return;
+  try {
+    const res = await api(`/api/instances/${encodeURIComponent(state.selectedId)}/config`);
+    state.config = res.config;
+    state.configPath = res.configPath;
+    renderConfigForm();
+  } catch (err) {
+    showToast(`Failed to load config: ${err.message}`, 'error');
+  }
+}
+
+function renderPortalRows(portals) {
+  const list = $('portalEditorList');
+  if (!list) return;
+  list.innerHTML = portals
+    .map(
+      (p, idx) => `
+      <div class="portal-editor-row" data-idx="${idx}">
+        <input type="checkbox" class="portal-enabled" ${p.enabled !== false ? 'checked' : ''} title="Enable or comment out portal" />
+        <span class="pill pill-muted">${escapeHtml(p.portalName || 'Portal')}</span>
+        <input type="text" class="portal-url" value="${escapeHtml(p.url)}" placeholder="https://..." />
+        <button type="button" class="btn btn-ghost btn-sm portal-remove">Remove</button>
+      </div>
+    `
+    )
+    .join('');
+
+  list.querySelectorAll('.portal-remove').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      btn.closest('.portal-editor-row').remove();
+    });
+  });
+}
+
+function renderConfigForm() {
+  const cfg = state.config;
+  $('configPathBar').textContent = state.configPath ? `File: ${state.configPath}` : '';
+  const form = $('configForm');
+  if (!cfg) {
+    form.innerHTML = `<div class="empty-state">Configuration could not be parsed.</div>`;
+    return;
+  }
+
+  const selectedLayouts = new Set((cfg.basic?.layouts ?? []).map((l) => l.toLowerCase()));
+
+  form.innerHTML = `
+    <div class="config-section">
+      <div class="config-section-header"><h3>General &amp; Schedule</h3></div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="cfg_interval">Check interval (minutes)</label>
+          <input type="number" id="cfg_interval" min="1" value="${escapeHtml(cfg.general.check_interval_minutes)}" />
+        </div>
+        <div class="field">
+          <label for="cfg_start_at">Start periodic check at (HH:mm:ss, optional)</label>
+          <input type="text" id="cfg_start_at" value="${escapeHtml(cfg.general.start_periodic_check_at)}" placeholder="08:00:00" />
+        </div>
+        <div class="field field-checkbox">
+          <input type="checkbox" id="cfg_startup" ${cfg.general.perform_check_on_startup ? 'checked' : ''} />
+          <label for="cfg_startup">Perform check on startup</label>
+        </div>
+        <div class="field field-checkbox">
+          <input type="checkbox" id="cfg_multi" ${cfg.general.enable_multiple_portal_instances ? 'checked' : ''} />
+          <label for="cfg_multi">Allow multiple URLs per portal</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="config-section">
+      <div class="config-section-header">
+        <h3>Watched Portals</h3>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnAddPortal">+ Add Portal URL</button>
+      </div>
+      <div class="portal-editor-list" id="portalEditorList"></div>
+    </div>
+
+    <div class="config-section">
+      <div class="config-section-header">
+        <h3>Basic Filter ([basic])</h3>
+        <label class="checkbox-inline"><input type="checkbox" id="cfg_basic_enabled" ${cfg.basic.enabled ? 'checked' : ''} /> Enabled</label>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label for="cfg_price_min">Min price</label><input type="number" id="cfg_price_min" value="${escapeHtml(cfg.basic.price_min ?? '')}" /></div>
+        <div class="field"><label for="cfg_price_max">Max price</label><input type="number" id="cfg_price_max" value="${escapeHtml(cfg.basic.price_max ?? '')}" /></div>
+        <div class="field"><label for="cfg_area_min">Min floor area (m²)</label><input type="number" id="cfg_area_min" value="${escapeHtml(cfg.basic.floor_area_min ?? '')}" /></div>
+        <div class="field"><label for="cfg_area_max">Max floor area (m²)</label><input type="number" id="cfg_area_max" value="${escapeHtml(cfg.basic.floor_area_max ?? '')}" /></div>
+      </div>
+      <div style="margin-top:10px">
+        <label style="font-size:12px;color:var(--muted);font-weight:600">Allowed layouts (leave all unchecked for any)</label>
+        <div class="layouts-grid">
+          ${ALLOWED_LAYOUTS.map(
+            (l) => `
+            <label class="layout-pill">
+              <input type="checkbox" class="cfg-layout" value="${l}" ${selectedLayouts.has(l.toLowerCase()) ? 'checked' : ''} /> ${l}
+            </label>`
+          ).join('')}
+        </div>
+      </div>
+    </div>
+
+    <div class="config-section">
+      <div class="config-section-header">
+        <h3>Persistent Storage ([storage])</h3>
+        <label class="checkbox-inline"><input type="checkbox" id="cfg_storage_enabled" ${cfg.storage.enabled ? 'checked' : ''} /> Enabled</label>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="cfg_storage_provider">Provider</label>
+          <select id="cfg_storage_provider">
+            <option value="Sqlite" ${String(cfg.storage.provider).toLowerCase() === 'sqlite' ? 'selected' : ''}>Sqlite</option>
+            <option value="Json" ${String(cfg.storage.provider).toLowerCase() === 'json' ? 'selected' : ''}>Json</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfg_storage_path">Database / JSON file path</label>
+          <input type="text" id="cfg_storage_path" value="${escapeHtml(cfg.storage.path)}" placeholder="/app/data/instance.db" />
+        </div>
+      </div>
+    </div>
+
+    <div class="config-section">
+      <div class="config-section-header">
+        <h3>File Output Handler ([file])</h3>
+        <label class="checkbox-inline"><input type="checkbox" id="cfg_file_enabled" ${cfg.file.enabled ? 'checked' : ''} /> Enabled</label>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label for="cfg_file_main">Main file path</label><input type="text" id="cfg_file_main" value="${escapeHtml(cfg.file.main_path)}" /></div>
+        <div class="field"><label for="cfg_file_new">New posts file path</label><input type="text" id="cfg_file_new" value="${escapeHtml(cfg.file.new_posts_path)}" /></div>
+        <div class="field">
+          <label for="cfg_file_format">Print format</label>
+          <select id="cfg_file_format">
+            <option value="PlainText" ${String(cfg.file.print_format).toLowerCase() === 'plaintext' ? 'selected' : ''}>PlainText</option>
+            <option value="Html" ${String(cfg.file.print_format).toLowerCase() === 'html' ? 'selected' : ''}>Html</option>
+          </select>
+        </div>
+        <div class="field field-checkbox">
+          <input type="checkbox" id="cfg_file_sep" ${cfg.file.separate_new_posts ? 'checked' : ''} />
+          <label for="cfg_file_sep">Separate new posts file</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="config-section">
+      <div class="config-section-header">
+        <h3>Email Notifications ([email])</h3>
+        <label class="checkbox-inline"><input type="checkbox" id="cfg_email_enabled" ${cfg.email.enabled ? 'checked' : ''} /> Enabled</label>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label for="cfg_email_from">From</label><input type="text" id="cfg_email_from" value="${escapeHtml(cfg.email.from)}" /></div>
+        <div class="field"><label for="cfg_email_to">To (comma-separated)</label><input type="text" id="cfg_email_to" value="${escapeHtml((cfg.email.to ?? []).join(', '))}" /></div>
+        <div class="field"><label for="cfg_email_cc">CC</label><input type="text" id="cfg_email_cc" value="${escapeHtml((cfg.email.cc ?? []).join(', '))}" /></div>
+        <div class="field"><label for="cfg_email_bcc">BCC</label><input type="text" id="cfg_email_bcc" value="${escapeHtml((cfg.email.bcc ?? []).join(', '))}" /></div>
+        <div class="field"><label for="cfg_email_sender">Sender name</label><input type="text" id="cfg_email_sender" value="${escapeHtml(cfg.email.sender_name)}" /></div>
+        <div class="field"><label for="cfg_email_host">SMTP host</label><input type="text" id="cfg_email_host" value="${escapeHtml(cfg.email.smtp_server_host)}" /></div>
+        <div class="field"><label for="cfg_email_port">SMTP port</label><input type="number" id="cfg_email_port" value="${escapeHtml(cfg.email.smtp_server_port ?? '')}" /></div>
+        <div class="field"><label for="cfg_email_user">Username</label><input type="text" id="cfg_email_user" value="${escapeHtml(cfg.email.username)}" /></div>
+        <div class="field">
+          <label for="cfg_email_pass">Password ${cfg.email.hasPassword ? '(set — leave blank to keep)' : ''}</label>
+          <input type="password" id="cfg_email_pass" value="" placeholder="${cfg.email.hasPassword ? '•••••••• (unchanged)' : 'Enter password'}" autocomplete="new-password" />
+        </div>
+        <div class="field field-checkbox">
+          <input type="checkbox" id="cfg_email_tls" ${cfg.email.use_secure_connection ? 'checked' : ''} />
+          <label for="cfg_email_tls">Use TLS/SSL</label>
+        </div>
+        <div class="field field-checkbox">
+          <input type="checkbox" id="cfg_email_skip" ${cfg.email.skip_initial_notification ? 'checked' : ''} />
+          <label for="cfg_email_skip">Skip initial notification</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="config-section">
+      <div class="config-section-header">
+        <h3>Node.js Web Scraper ([nodejs])</h3>
+        <label class="checkbox-inline"><input type="checkbox" id="cfg_nodejs_enabled" ${cfg.nodejs.enabled ? 'checked' : ''} /> Enabled</label>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label for="cfg_nodejs_bin">Node executable (optional)</label><input type="text" id="cfg_nodejs_bin" value="${escapeHtml(cfg.nodejs.path_to_node_executable)}" /></div>
+        <div class="field"><label for="cfg_nodejs_script">Script path</label><input type="text" id="cfg_nodejs_script" value="${escapeHtml(cfg.nodejs.path_to_script)}" placeholder="./scraper/index.js" /></div>
+        <div class="field"><label for="cfg_nodejs_timeout">Timeout (seconds)</label><input type="number" id="cfg_nodejs_timeout" min="0" value="${escapeHtml(cfg.nodejs.page_scraping_timeout_seconds)}" /></div>
+        <div class="field"><label for="cfg_nodejs_cookies">Cookies file path</label><input type="text" id="cfg_nodejs_cookies" value="${escapeHtml(cfg.nodejs.path_to_cookies_file)}" placeholder="./scraper/cookies.json" /></div>
+      </div>
+    </div>
+
+    <div class="config-section">
+      <div class="config-section-header">
+        <h3>Google Cloud Logging ([gcloud])</h3>
+        <label class="checkbox-inline"><input type="checkbox" id="cfg_gcloud_enabled" ${cfg.gcloud.enable_cloud_logging ? 'checked' : ''} /> Enabled</label>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label for="cfg_gcloud_app">Application ID</label><input type="text" id="cfg_gcloud_app" value="${escapeHtml(cfg.gcloud.application_id)}" /></div>
+        <div class="field"><label for="cfg_gcloud_proj">Project ID</label><input type="text" id="cfg_gcloud_proj" value="${escapeHtml(cfg.gcloud.project_id)}" /></div>
+        <div class="field"><label for="cfg_gcloud_svc">Service Name</label><input type="text" id="cfg_gcloud_svc" value="${escapeHtml(cfg.gcloud.service_name)}" /></div>
+      </div>
+    </div>
+  `;
+
+  renderPortalRows(cfg.portals ?? []);
+
+  $('btnAddPortal').addEventListener('click', () => {
+    const list = $('portalEditorList');
+    const row = document.createElement('div');
+    row.className = 'portal-editor-row';
+    row.innerHTML = `
+      <input type="checkbox" class="portal-enabled" checked />
+      <span class="pill pill-muted">New</span>
+      <input type="text" class="portal-url" value="" placeholder="https://www.sreality.cz/..." />
+      <button type="button" class="btn btn-ghost btn-sm portal-remove">Remove</button>
+    `;
+    row.querySelector('.portal-remove').addEventListener('click', () => row.remove());
+    list.appendChild(row);
+    row.querySelector('.portal-url').focus();
+  });
+}
+
+function collectConfigFromForm() {
+  const numOrNull = (id) => {
+    const v = $(id).value.trim();
+    return v === '' ? null : Number(v);
+  };
+  const csv = (id) =>
+    $(id)
+      .value.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const portals = [...document.querySelectorAll('#portalEditorList .portal-editor-row')]
+    .map((row) => ({
+      enabled: row.querySelector('.portal-enabled').checked,
+      url: row.querySelector('.portal-url').value.trim()
+    }))
+    .filter((p) => p.url.length > 0);
+
+  const layouts = [...document.querySelectorAll('.cfg-layout:checked')].map((el) => el.value);
+
+  return {
+    general: {
+      check_interval_minutes: Number($('cfg_interval').value),
+      start_periodic_check_at: $('cfg_start_at').value.trim(),
+      perform_check_on_startup: $('cfg_startup').checked,
+      enable_multiple_portal_instances: $('cfg_multi').checked
+    },
+    gcloud: {
+      enable_cloud_logging: $('cfg_gcloud_enabled').checked,
+      application_id: $('cfg_gcloud_app').value.trim(),
+      project_id: $('cfg_gcloud_proj').value.trim(),
+      service_name: $('cfg_gcloud_svc').value.trim()
+    },
+    portals,
+    email: {
+      enabled: $('cfg_email_enabled').checked,
+      from: $('cfg_email_from').value.trim(),
+      to: csv('cfg_email_to'),
+      cc: csv('cfg_email_cc'),
+      bcc: csv('cfg_email_bcc'),
+      sender_name: $('cfg_email_sender').value.trim(),
+      username: $('cfg_email_user').value.trim(),
+      password: $('cfg_email_pass').value,
+      smtp_server_host: $('cfg_email_host').value.trim(),
+      smtp_server_port: numOrNull('cfg_email_port'),
+      use_secure_connection: $('cfg_email_tls').checked,
+      skip_initial_notification: $('cfg_email_skip').checked
+    },
+    file: {
+      enabled: $('cfg_file_enabled').checked,
+      main_path: $('cfg_file_main').value.trim(),
+      separate_new_posts: $('cfg_file_sep').checked,
+      new_posts_path: $('cfg_file_new').value.trim(),
+      print_format: $('cfg_file_format').value
+    },
+    basic: {
+      enabled: $('cfg_basic_enabled').checked,
+      price_min: numOrNull('cfg_price_min'),
+      price_max: numOrNull('cfg_price_max'),
+      floor_area_min: numOrNull('cfg_area_min'),
+      floor_area_max: numOrNull('cfg_area_max'),
+      layouts
+    },
+    nodejs: {
+      enabled: $('cfg_nodejs_enabled').checked,
+      path_to_node_executable: $('cfg_nodejs_bin').value.trim(),
+      path_to_script: $('cfg_nodejs_script').value.trim(),
+      page_scraping_timeout_seconds: Number($('cfg_nodejs_timeout').value || 0),
+      path_to_cookies_file: $('cfg_nodejs_cookies').value.trim()
+    },
+    storage: {
+      enabled: $('cfg_storage_enabled').checked,
+      provider: $('cfg_storage_provider').value,
+      path: $('cfg_storage_path').value.trim()
+    }
+  };
+}
+
+async function saveConfig(restart = false) {
+  if (!state.selectedId) return;
+  try {
+    const payload = collectConfigFromForm();
+    const res = await api(
+      `/api/instances/${encodeURIComponent(state.selectedId)}/config${restart ? '?restart=true' : ''}`,
+      { method: 'PUT', body: JSON.stringify(payload) }
+    );
+    state.config = res.config;
+    updateInstanceInList(res.instance);
+    renderConfigForm();
+    showToast(restart ? 'Configuration saved and instance restarted.' : 'Configuration saved.', 'success');
+  } catch (err) {
+    showToast(`Save failed: ${err.message}`, 'error');
+  }
+}
+
+// ---------- Tab 4: Live Logs ----------
+
+async function loadLogs() {
+  if (!state.selectedId) return;
+  try {
+    const res = await api(`/api/instances/${encodeURIComponent(state.selectedId)}/logs`);
+    state.logs = res.logs ?? [];
+    renderLogs();
+  } catch (err) {
+    showToast(`Failed to load logs: ${err.message}`, 'error');
+  }
+}
+
+function logMatchesFilter(log) {
+  const level = $('logLevelFilter').value;
+  if (level !== 'ALL') {
+    if (level === 'ERROR') {
+      if (log.level !== 'ERROR' && log.level !== 'FATAL') return false;
+    } else if (log.level !== level) {
+      return false;
+    }
+  }
+  const q = $('logSearch').value.trim().toLowerCase();
+  if (q && !log.raw.toLowerCase().includes(q)) return false;
+  return true;
+}
+
+function renderLogs() {
+  const consoleEl = $('logConsole');
+  const filtered = state.logs.filter(logMatchesFilter);
+  if (filtered.length === 0) {
+    consoleEl.innerHTML = `<div class="muted">No log lines to display.</div>`;
+    return;
+  }
+  consoleEl.innerHTML = filtered
+    .map((l) => `<div class="log-line log-${escapeHtml(l.level)}">${escapeHtml(l.raw)}</div>`)
+    .join('');
+  if ($('logAutoScroll').checked) {
+    consoleEl.scrollTop = consoleEl.scrollHeight;
+  }
+}
+
+function appendLiveLog(log) {
+  state.logs.push(log);
+  if (state.logs.length > 500) state.logs.shift();
+  if (state.activeTab !== 'logs') return;
+  if (!logMatchesFilter(log)) return;
+  const consoleEl = $('logConsole');
+  const div = document.createElement('div');
+  div.className = `log-line log-${log.level}`;
+  div.textContent = log.raw;
+  consoleEl.appendChild(div);
+  if ($('logAutoScroll').checked) {
+    consoleEl.scrollTop = consoleEl.scrollHeight;
+  }
+}
+
+// ---------- Selection & Tabs ----------
+
+function updateInstanceInList(snapshot) {
+  if (!snapshot) return;
+  const idx = state.instances.findIndex((i) => i.id === snapshot.id);
+  if (idx >= 0) {
+    state.instances[idx] = snapshot;
+  } else {
+    state.instances.push(snapshot);
+  }
+  renderInstanceList();
+  if (state.selectedId === snapshot.id) {
+    renderDetailHeader();
+  }
+}
+
+async function selectInstance(id) {
+  state.selectedId = id;
+  state.adsPage = 1;
+  renderInstanceList();
+  renderDetailHeader();
+  await loadActiveTab();
+}
+
+async function loadActiveTab() {
+  if (!state.selectedId) return;
+  if (state.activeTab === 'stats') await loadStats();
+  else if (state.activeTab === 'ads') await loadAds(false);
+  else if (state.activeTab === 'config') await loadConfig();
+  else if (state.activeTab === 'logs') await loadLogs();
+}
+
+function switchTab(tabName) {
+  state.activeTab = tabName;
+  document.querySelectorAll('.tab').forEach((btn) => {
+    const active = btn.dataset.tab === tabName;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  document.querySelectorAll('.tab-panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === `tab-${tabName}`);
+  });
+  loadActiveTab();
+}
+
+// ---------- SSE Connection ----------
+
+function connectSse() {
+  const indicator = $('sseIndicator');
+  const es = new EventSource('/api/events');
+
+  es.onopen = () => {
+    indicator.textContent = '● Live';
+    indicator.className = 'sse-indicator connected';
+  };
+
+  es.onerror = () => {
+    indicator.textContent = '● Reconnecting…';
+    indicator.className = 'sse-indicator disconnected';
+  };
+
+  es.addEventListener('hello', (e) => {
+    const data = JSON.parse(e.data);
+    state.instances = data.instances ?? [];
+    if (!state.selectedId && state.instances.length > 0) {
+      selectInstance(state.instances[0].id);
+    } else {
+      renderInstanceList();
+      renderDetailHeader();
+    }
+  });
+
+  es.addEventListener('instances-updated', (e) => {
+    state.instances = JSON.parse(e.data);
+    renderInstanceList();
+    renderDetailHeader();
+  });
+
+  es.addEventListener('status', (e) => {
+    updateInstanceInList(JSON.parse(e.data));
+  });
+
+  es.addEventListener('run', (e) => {
+    const payload = JSON.parse(e.data);
+    if (payload.instanceId === state.selectedId && state.activeTab === 'stats') {
+      loadStats();
+    }
+  });
+
+  es.addEventListener('log', (e) => {
+    const payload = JSON.parse(e.data);
+    if (payload.instanceId === state.selectedId) {
+      appendLiveLog(payload.log);
+    }
+  });
+}
+
+// ---------- Wire Events & Boot ----------
+
+function wireEvents() {
+  document.querySelectorAll('.tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  $('btnReload').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/instances/reload', { method: 'POST' });
+      state.instances = res.instances;
+      renderInstanceList();
+      renderDetailHeader();
+      showToast('Reloaded instance configurations.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btnStartAll').addEventListener('click', async () => {
+    try {
+      await api('/api/instances/start-all', { method: 'POST' });
+      showToast('Started all instances.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btnStopAll').addEventListener('click', async () => {
+    try {
+      await api('/api/instances/stop-all', { method: 'POST' });
+      showToast('Stopped all instances.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btnStart').addEventListener('click', async () => {
+    if (!state.selectedId) return;
+    try {
+      await api(`/api/instances/${encodeURIComponent(state.selectedId)}/start`, { method: 'POST' });
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btnStop').addEventListener('click', async () => {
+    if (!state.selectedId) return;
+    try {
+      await api(`/api/instances/${encodeURIComponent(state.selectedId)}/stop`, { method: 'POST' });
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btnRestart').addEventListener('click', async () => {
+    if (!state.selectedId) return;
+    try {
+      await api(`/api/instances/${encodeURIComponent(state.selectedId)}/restart`, { method: 'POST' });
+      showToast('Instance restarted.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btnAdopt').addEventListener('click', async () => {
+    if (!state.selectedId) return;
+    try {
+      const res = await api(`/api/instances/${encodeURIComponent(state.selectedId)}/adopt`, { method: 'POST' });
+      updateInstanceInList(res.instance);
+      showToast('Instance adopted under dashboard control.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btnUnregister').addEventListener('click', async () => {
+    if (!state.selectedId) return;
+    if (!confirm(`Remove '${state.selectedId}' from dashboard? The config.ini file on disk will NOT be deleted.`)) return;
+    try {
+      const res = await api(`/api/instances/${encodeURIComponent(state.selectedId)}`, { method: 'DELETE' });
+      state.instances = res.instances;
+      state.selectedId = state.instances[0]?.id ?? null;
+      renderInstanceList();
+      renderDetailHeader();
+      if (state.selectedId) await loadActiveTab();
+      showToast('Instance removed from dashboard.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btnShowAddInstance').addEventListener('click', () => {
+    $('addInstanceForm').classList.toggle('hidden');
+    if (!$('addInstanceForm').classList.contains('hidden')) {
+      $('newInstancePath').focus();
+    }
+  });
+
+  $('btnCancelAddInstance').addEventListener('click', () => {
+    $('addInstanceForm').classList.add('hidden');
+    $('addInstanceForm').reset();
+  });
+
+  $('addInstanceForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const configPath = $('newInstancePath').value.trim();
+    const name = $('newInstanceName').value.trim();
+    if (!configPath) return;
+    try {
+      const res = await api('/api/instances', {
+        method: 'POST',
+        body: JSON.stringify({ configPath, name })
+      });
+      $('addInstanceForm').reset();
+      $('addInstanceForm').classList.add('hidden');
+      updateInstanceInList(res.instance);
+      await selectInstance(res.instance.id);
+      showToast(`Added instance '${res.instance.name}'.`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btnClearStats').addEventListener('click', async () => {
+    if (!state.selectedId) return;
+    if (!confirm('Clear recorded run statistics for this instance?')) return;
+    try {
+      await api(`/api/instances/${encodeURIComponent(state.selectedId)}/stats`, { method: 'DELETE' });
+      await loadStats();
+      showToast('Run history cleared.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Ads filters
+  let searchTimer = null;
+  $('adsSearch').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => loadAds(true), 250);
+  });
+  ['adsPortalFilter', 'adsLayoutFilter', 'adsSort', 'adsMinPrice', 'adsMaxPrice'].forEach((id) => {
+    $(id).addEventListener('change', () => loadAds(true));
+  });
+  $('btnRefreshAds').addEventListener('click', () => loadAds(false));
+
+  // Config actions
+  $('btnSaveConfig').addEventListener('click', () => saveConfig(false));
+  $('btnSaveAndRestart').addEventListener('click', () => saveConfig(true));
+  $('btnResetConfig').addEventListener('click', () => loadConfig());
+
+  // Log filters
+  $('logLevelFilter').addEventListener('change', renderLogs);
+  $('logSearch').addEventListener('input', renderLogs);
+  $('btnClearLogView').addEventListener('click', () => {
+    state.logs = [];
+    renderLogs();
+  });
+}
+
+async function init() {
+  wireEvents();
+  try {
+    const res = await api('/api/instances');
+    state.instances = res.instances ?? [];
+    renderInstanceList();
+    if (state.instances.length > 0) {
+      await selectInstance(state.instances[0].id);
+    }
+  } catch (err) {
+    showToast(`Failed to connect: ${err.message}`, 'error');
+  }
+  connectSse();
+}
+
+init();

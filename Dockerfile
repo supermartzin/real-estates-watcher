@@ -55,5 +55,9 @@ ENV NODE_PATH=/home/pptruser/node_modules
 WORKDIR /app
 COPY --from=publish --chown=10042:10042 /app/publish .
 COPY --chown=10042:10042 "Tools/scraper/index.js" "Tools/scraper/package.json" "Tools/scraper/package-lock.json" "/app/scraper/"
+COPY --chown=10042:10042 "dashboard/package.json" "dashboard/server.js" "/app/dashboard/"
+COPY --chown=10042:10042 "dashboard/lib" "/app/dashboard/lib/"
+COPY --chown=10042:10042 "dashboard/public" "/app/dashboard/public/"
+EXPOSE 8080
 USER 10042
 ENTRYPOINT ["./RealEstatesWatcher.UI.Console", "--config", "config.ini"]

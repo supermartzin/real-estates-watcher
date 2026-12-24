@@ -1,0 +1,14 @@
+{
+  "name": "real-estates-watcher-dashboard",
+  "version": "1.0.0",
+  "description": "Standalone web dashboard for controlling Real Estates Watcher instances",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  }
+}
