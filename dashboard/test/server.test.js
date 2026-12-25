@@ -365,3 +365,104 @@ enabled=false
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Create new instance and import .ini directly from dashboard API', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rew-dash-create-'));
+  const instancesDir = path.join(tmpDir, 'instances');
+  const dataDir = path.join(tmpDir, 'dashboard-data');
+  fs.mkdirSync(instancesDir, { recursive: true });
+
+  const app = createDashboardApp({
+    watcherCwd: tmpDir,
+    instancesDir,
+    dataDir,
+    watcherBin: process.execPath,
+    externalScanIntervalMs: 0,
+    externalScanner: async () => []
+  });
+
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const { port } = app.server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Create a brand-new blank instance ready to configure in the UI
+    const createRes = await fetch(`${baseUrl}/api/instances`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'create', name: 'brno flats' })
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()).instance;
+    assert.equal(created.id, 'brno-flats');
+    assert.equal(created.source, 'directory');
+    assert.equal(created.storageEnabled, true);
+    assert.ok(fs.existsSync(path.join(instancesDir, 'brno-flats', 'config.ini')));
+
+    // 2. Duplicate instance name is rejected
+    const dupRes = await fetch(`${baseUrl}/api/instances`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'create', name: 'brno-flats' })
+    });
+    assert.equal(dupRes.status, 400);
+
+    // 3. Reject empty .ini import
+    const emptyImportRes = await fetch(`${baseUrl}/api/instances`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'import', name: 'empty-inst', iniContent: '   ' })
+    });
+    assert.equal(emptyImportRes.status, 400);
+
+    // 4. Import a valid .ini file and verify it persists and redacts password on GET
+    const uploadedIni = `[general]
+check_interval_minutes=30
+perform_check_on_startup=true
+enable_multiple_portal_instances=true
+
+[portals]
+0=https://www.sreality.cz/hledani/prodej/byty
+
+[email]
+enabled=true
+from=sender@example.com
+to=dest@example.com
+sender_name=REW
+username=sender@example.com
+password=imported-secret
+smtp_server_host=smtp.example.com
+smtp_server_port=587
+use_secure_connection=true
+skip_initial_notification=false
+
+[file]
+enabled=false
+
+[storage]
+enabled=true
+provider=Sqlite
+path=data/prague.db
+`;
+    const importRes = await fetch(`${baseUrl}/api/instances`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'import', name: 'prague', iniContent: uploadedIni })
+    });
+    assert.equal(importRes.status, 201);
+    const imported = (await importRes.json()).instance;
+    assert.equal(imported.id, 'prague');
+    assert.equal(imported.checkIntervalMinutes, 30);
+    assert.equal(imported.activePortalsCount, 1);
+
+    const cfgRes = await (await fetch(`${baseUrl}/api/instances/prague/config`)).json();
+    assert.equal(cfgRes.config.email.password, '');
+    assert.equal(cfgRes.config.email.hasPassword, true);
+
+    const onDisk = fs.readFileSync(path.join(instancesDir, 'prague', 'config.ini'), 'utf8');
+    assert.ok(onDisk.includes('password=imported-secret'));
+  } finally {
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

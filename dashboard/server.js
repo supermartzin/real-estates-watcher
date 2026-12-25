@@ -208,13 +208,28 @@ export function createDashboardApp(options = {}) {
       if (method === 'POST' && pathname === '/api/instances') {
         const body = await readJsonBody(req);
         try {
-          const instance = processManager.registerInstance({
-            name: body.name,
-            configPath: body.configPath
-          });
+          let instance;
+          if (body.mode === 'create') {
+            instance = processManager.createInstance({ name: body.name });
+          } else if (body.mode === 'import') {
+            instance = processManager.createInstance({
+              name: body.name,
+              iniContent: typeof body.iniContent === 'string' ? body.iniContent : ''
+            });
+          } else {
+            instance = processManager.registerInstance({
+              name: body.name,
+              configPath: body.configPath
+            });
+          }
           return sendJson(res, 201, { instance });
         } catch (err) {
-          return sendJson(res, 400, { error: err.message });
+          const isReadOnly = err.code === 'EROFS' || err.code === 'EACCES' || err.code === 'EPERM';
+          const statusCode = isReadOnly ? 403 : 400;
+          const message = isReadOnly
+            ? `Instances directory is not writable (${err.code}). Ensure it is mounted read-write and writable by the container user.`
+            : err.message;
+          return sendJson(res, statusCode, { error: message });
         }
       }
       if (method === 'POST' && pathname === '/api/instances/reload') {

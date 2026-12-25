@@ -202,6 +202,114 @@ export class ProcessManager extends EventEmitter {
     return this.listInstances();
   }
 
+  createInstance({ name, iniContent = null } = {}) {
+    const trimmedName = String(name ?? '').trim();
+    if (!trimmedName) {
+      throw new Error('Instance name is required.');
+    }
+
+    const safeDir = trimmedName
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^[.-]+|[.-]+$/g, '');
+    if (!safeDir) {
+      throw new Error('Instance name must contain at least one letter or digit.');
+    }
+
+    const instancesRoot = path.resolve(this.instancesDir);
+    const targetDir = path.resolve(instancesRoot, safeDir);
+    if (!targetDir.startsWith(instancesRoot + path.sep)) {
+      throw new Error('Invalid instance name.');
+    }
+
+    const configPath = path.join(targetDir, 'config.ini');
+    if (this.instances.has(safeDir) || fs.existsSync(configPath)) {
+      throw new Error(`Instance '${safeDir}' already exists.`);
+    }
+
+    let serializedIni;
+    if (typeof iniContent === 'string' && iniContent.trim().length > 0) {
+      const parsed = parseIniConfig(iniContent);
+      serializedIni = serializeIniConfig(parsed, parsed);
+    } else if (iniContent !== null && iniContent !== undefined) {
+      throw new Error('Uploaded .ini file is empty.');
+    } else {
+      const defaultConfig = {
+        general: {
+          check_interval_minutes: 10,
+          start_periodic_check_at: '',
+          perform_check_on_startup: true,
+          enable_multiple_portal_instances: true
+        },
+        gcloud: {
+          enable_cloud_logging: false,
+          application_id: safeDir,
+          project_id: '',
+          service_name: ''
+        },
+        portals: [],
+        email: {
+          enabled: false,
+          from: '',
+          to: [],
+          cc: [],
+          bcc: [],
+          sender_name: '',
+          username: '',
+          password: '',
+          smtp_server_host: '',
+          smtp_server_port: null,
+          use_secure_connection: true,
+          skip_initial_notification: false
+        },
+        file: {
+          enabled: false,
+          main_path: path.posix.join('output', `${safeDir}.html`),
+          separate_new_posts: false,
+          new_posts_path: '',
+          print_format: 'Html'
+        },
+        basic: {
+          enabled: false,
+          price_min: null,
+          price_max: null,
+          layouts: [],
+          floor_area_min: null,
+          floor_area_max: null
+        },
+        nodejs: {
+          enabled: false,
+          path_to_node_executable: '',
+          path_to_script: './scraper/index.js',
+          page_scraping_timeout_seconds: 60,
+          path_to_cookies_file: './scraper/cookies.json'
+        },
+        storage: {
+          enabled: true,
+          provider: 'Sqlite',
+          path: path.posix.join('data', `${safeDir}.db`)
+        }
+      };
+      serializedIni = serializeIniConfig(defaultConfig);
+    }
+
+    fs.mkdirSync(targetDir, { recursive: true });
+    writeConfigFileAtomically(configPath, serializedIni);
+
+    const parsedConfig = parseIniConfig(serializedIni);
+    const entry = this._createEntry({
+      id: safeDir,
+      name: safeDir,
+      configPath,
+      source: 'directory',
+      config: parsedConfig,
+      configError: null
+    });
+
+    this.instances.set(safeDir, entry);
+    this.emit('instances-updated', this.listInstances());
+    return this.getInstanceSnapshot(safeDir);
+  }
+
   registerInstance({ name, configPath }) {
     if (!configPath || !String(configPath).trim()) {
       throw new Error('configPath is required.');

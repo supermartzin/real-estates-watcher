@@ -128,7 +128,7 @@ function renderInstanceList() {
   renderGlobalStats();
   const container = $('instanceList');
   if (state.instances.length === 0) {
-    container.innerHTML = `<div class="empty-state">No instances found.<br/>Mount <code>config.ini</code> files under <code>instances/</code>.</div>`;
+    container.innerHTML = `<div class="empty-state">No instances yet.<br/>Click <strong>+ Add</strong> above to create one or import a <code>.ini</code> file.</div>`;
     return;
   }
 
@@ -1766,33 +1766,124 @@ function wireEvents() {
     }
   });
 
-  $('btnShowAddInstance').addEventListener('click', () => {
-    $('addInstanceForm').classList.toggle('hidden');
-    if (!$('addInstanceForm').classList.contains('hidden')) {
+  let addInstanceMode = 'create';
+  const setAddInstanceMode = (mode) => {
+    addInstanceMode = mode;
+    document.querySelectorAll('.add-mode-btn').forEach((btn) => {
+      const active = btn.dataset.addMode === mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    $('addModeImport').classList.toggle('hidden', mode !== 'import');
+    $('addModeLink').classList.toggle('hidden', mode !== 'link');
+    $('addModeCreateHint').classList.toggle('hidden', mode !== 'create');
+    const nameInput = $('newInstanceName');
+    const submitBtn = $('btnSubmitAddInstance');
+    if (mode === 'create') {
+      nameInput.placeholder = 'Instance name (e.g. brno-flats)';
+      submitBtn.textContent = 'Create & Configure';
+    } else if (mode === 'import') {
+      nameInput.placeholder = 'Instance name (auto from filename)';
+      submitBtn.textContent = 'Import & Configure';
+    } else {
+      nameInput.placeholder = 'Display name (optional)';
+      submitBtn.textContent = 'Link Instance';
+    }
+  };
+
+  const openAddInstanceForm = (mode = 'create') => {
+    setAddInstanceMode(mode);
+    $('addInstanceForm').classList.remove('hidden');
+    if (mode === 'link') {
       $('newInstancePath').focus();
+    } else if (mode === 'import') {
+      $('importIniFileInput').focus();
+    } else {
+      $('newInstanceName').focus();
+    }
+  };
+
+  document.querySelectorAll('.add-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setAddInstanceMode(btn.dataset.addMode));
+  });
+
+  $('importIniFileInput').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file || $('newInstanceName').value.trim()) return;
+    const base = file.name.replace(/\.ini$/i, '').replace(/^config-/i, '');
+    if (base) $('newInstanceName').value = base;
+  });
+
+  $('btnShowAddInstance').addEventListener('click', () => {
+    const form = $('addInstanceForm');
+    if (form.classList.contains('hidden')) {
+      openAddInstanceForm('create');
+    } else {
+      form.classList.add('hidden');
     }
   });
+
+  $('btnHeroCreateInstance')?.addEventListener('click', () => openAddInstanceForm('create'));
+  $('btnHeroImportInstance')?.addEventListener('click', () => openAddInstanceForm('import'));
 
   $('btnCancelAddInstance').addEventListener('click', () => {
     $('addInstanceForm').classList.add('hidden');
     $('addInstanceForm').reset();
+    setAddInstanceMode('create');
   });
 
   $('addInstanceForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const configPath = $('newInstancePath').value.trim();
     const name = $('newInstanceName').value.trim();
-    if (!configPath) return;
     try {
+      let payload;
+      if (addInstanceMode === 'create') {
+        if (!name) {
+          showToast('Please enter a name for the new instance.', 'error');
+          $('newInstanceName').focus();
+          return;
+        }
+        payload = { mode: 'create', name };
+      } else if (addInstanceMode === 'import') {
+        const file = $('importIniFileInput').files?.[0];
+        if (!file) {
+          showToast('Please choose a .ini file to import.', 'error');
+          return;
+        }
+        const iniContent = await file.text();
+        const derivedName = name || file.name.replace(/\.ini$/i, '').replace(/^config-/i, '') || 'imported';
+        payload = { mode: 'import', name: derivedName, iniContent };
+      } else {
+        const configPath = $('newInstancePath').value.trim();
+        if (!configPath) {
+          showToast('Please enter the path to an existing config.ini file.', 'error');
+          $('newInstancePath').focus();
+          return;
+        }
+        payload = { mode: 'link', configPath, name };
+      }
+
       const res = await api('/api/instances', {
         method: 'POST',
-        body: JSON.stringify({ configPath, name })
+        body: JSON.stringify(payload)
       });
+      const createdMode = addInstanceMode;
       $('addInstanceForm').reset();
       $('addInstanceForm').classList.add('hidden');
+      setAddInstanceMode('create');
       updateInstanceInList(res.instance);
       await selectInstance(res.instance.id);
-      showToast(`Added instance '${res.instance.name}'.`, 'success');
+      if (createdMode === 'create' || createdMode === 'import') {
+        switchTab('config');
+        showToast(
+          createdMode === 'create'
+            ? `Created '${res.instance.name}'. Fill in your portals and settings below, then click Save Config.`
+            : `Imported '${res.instance.name}'. Review settings below before starting.`,
+          'success'
+        );
+      } else {
+        showToast(`Linked instance '${res.instance.name}'.`, 'success');
+      }
     } catch (err) {
       showToast(err.message, 'error');
     }

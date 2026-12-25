@@ -43,15 +43,33 @@
           <h2>Instances</h2>
           <span class="count-badge" id="instanceCount">0</span>
         </div>
-        <button class="btn btn-primary btn-sm" id="btnShowAddInstance" type="button" title="Register an existing config.ini path">+ Add</button>
+        <button class="btn btn-primary btn-sm" id="btnShowAddInstance" type="button" title="Create, import, or link a watcher instance">+ Add</button>
       </div>
       <form class="add-instance-form hidden" id="addInstanceForm">
-        <label class="sr-only" for="newInstancePath">Path to config.ini</label>
-        <input type="text" id="newInstancePath" placeholder="Path to config.ini (e.g. /app/configs/brno.ini)" required />
-        <label class="sr-only" for="newInstanceName">Display name</label>
-        <input type="text" id="newInstanceName" placeholder="Display name (optional)" />
+        <div class="add-mode-tabs" role="tablist" aria-label="Add instance mode">
+          <button type="button" class="add-mode-btn active" data-add-mode="create" role="tab" aria-selected="true">New</button>
+          <button type="button" class="add-mode-btn" data-add-mode="import" role="tab" aria-selected="false">Import .ini</button>
+          <button type="button" class="add-mode-btn" data-add-mode="link" role="tab" aria-selected="false">Link Path</button>
+        </div>
+
+        <label class="sr-only" for="newInstanceName">Instance name</label>
+        <input type="text" id="newInstanceName" placeholder="Instance name (e.g. brno-flats)" />
+
+        <div class="add-mode-panel hidden" id="addModeImport">
+          <label class="sr-only" for="importIniFileInput">Config .ini file</label>
+          <input type="file" id="importIniFileInput" class="file-input-compact" accept=".ini,text/plain" />
+          <span class="muted add-mode-hint">Upload an existing <code>config.ini</code> directly into <code>instances/</code>.</span>
+        </div>
+
+        <div class="add-mode-panel hidden" id="addModeLink">
+          <label class="sr-only" for="newInstancePath">Path to config.ini</label>
+          <input type="text" id="newInstancePath" placeholder="Path to config.ini (e.g. /app/configs/brno.ini)" />
+        </div>
+
+        <span class="muted add-mode-hint" id="addModeCreateHint">Creates a new <code>config.ini</code> so you can configure everything right in the dashboard.</span>
+
         <div class="add-instance-actions">
-          <button class="btn btn-primary btn-sm" type="submit">Add Instance</button>
+          <button class="btn btn-primary btn-sm" id="btnSubmitAddInstance" type="submit">Create &amp; Configure</button>
           <button class="btn btn-ghost btn-sm" id="btnCancelAddInstance" type="button">Cancel</button>
         </div>
       </form>
@@ -62,8 +80,12 @@
 
     <main class="main-panel" id="mainPanel">
       <div class="empty-hero" id="emptySelection">
-        <h2>Select an instance</h2>
-        <p>Choose a watcher instance on the left to view run statistics, browse downloaded ads, edit configuration, or inspect live logs.</p>
+        <h2>Select or create an instance</h2>
+        <p>Choose a watcher instance on the left — or create a brand-new instance / import an existing <code>config.ini</code> file directly from the dashboard.</p>
+        <div class="empty-hero-actions">
+          <button class="btn btn-primary" id="btnHeroCreateInstance" type="button">+ Create New Instance</button>
+          <button class="btn btn-secondary" id="btnHeroImportInstance" type="button">Import .ini File</button>
+        </div>
       </div>
 
       <section class="instance-detail hidden" id="instanceDetail">
