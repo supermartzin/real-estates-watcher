@@ -1,0 +1,1058 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Google Cloud Deployment Guide — Real Estates Watcher &amp; Dashboard</title>
+  <script>
+    (() => {
+      const saved = localStorage.getItem('rew-guide-theme');
+      const theme = saved || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+      document.documentElement.dataset.theme = theme;
+      const savedToc = localStorage.getItem('rew-guide-toc');
+      document.documentElement.dataset.toc = savedToc === 'open' ? 'open' : 'hidden';
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #0f141b;
+      --surface: #171e28;
+      --surface-2: #1f2836;
+      --code-bg: #0b1017;
+      --border: #2a3648;
+      --text: #e6edf6;
+      --muted: #8b9bb4;
+      --primary: #3b82f6;
+      --primary-soft: rgba(59, 130, 246, 0.14);
+      --primary-text: #93c5fd;
+      --success: #22c55e;
+      --success-bg: rgba(34, 197, 94, 0.12);
+      --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.13);
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.13);
+      --radius: 12px;
+      --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      --mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+    }
+
+    [data-theme='light'] {
+      --bg: #f3f6fa;
+      --surface: #ffffff;
+      --surface-2: #eef2f7;
+      --code-bg: #0f172a;
+      --border: #d5deea;
+      --text: #0f172a;
+      --muted: #52637a;
+      --primary: #2563eb;
+      --primary-soft: rgba(37, 99, 235, 0.1);
+      --primary-text: #1d4ed8;
+      --success: #16a34a;
+      --success-bg: rgba(22, 163, 74, 0.1);
+      --warn: #d97706;
+      --warn-bg: rgba(217, 119, 6, 0.12);
+      --danger: #dc2626;
+      --danger-bg: rgba(220, 38, 38, 0.1);
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      font-size: 15px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+    }
+
+    .brand .tag {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary-text);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .theme-btn {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--primary);
+    }
+
+    .page {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 28px 24px 64px;
+      display: grid;
+      grid-template-columns: 240px 1fr;
+      gap: 32px;
+      align-items: start;
+    }
+
+    [data-toc='hidden'] .page {
+      max-width: 100%;
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
+
+    [data-toc='hidden'] .toc {
+      display: none;
+    }
+
+    .toc {
+      position: sticky;
+      top: 76px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+
+    .toc-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .toc h2 {
+      margin: 0;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+
+    .toc-close {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1;
+      padding: 2px 6px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+
+    .toc-close:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .toc a {
+      display: block;
+      padding: 5px 8px;
+      border-radius: 6px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .toc a:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    main { min-width: 0; }
+
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px 28px;
+      margin-bottom: 24px;
+    }
+
+    .hero h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      line-height: 1.25;
+    }
+
+    .hero p {
+      margin: 0;
+      color: var(--muted);
+    }
+
+    .pinned-commands {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .pinned-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--primary);
+      border-radius: var(--radius);
+      padding: 14px 18px;
+      min-width: 0;
+    }
+
+    .pinned-card-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+
+    .pinned-card h3 {
+      margin: 0;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--primary-text);
+    }
+
+    .pinned-card p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .pinned-card .code-wrap {
+      margin: 0;
+    }
+
+    .pinned-card pre {
+      padding: 12px 78px 12px 14px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .pinned-card .copy-btn {
+      top: 50%;
+      transform: translateY(-50%);
+    }
+
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 26px;
+      margin-bottom: 20px;
+      scroll-margin-top: 76px;
+    }
+
+    section h2 {
+      margin: 0 0 14px;
+      font-size: 19px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    section h3 {
+      margin: 18px 0 8px;
+      font-size: 15px;
+    }
+
+    p { margin: 8px 0 12px; }
+    ul, ol { margin: 8px 0 12px; padding-left: 22px; }
+    li { margin-bottom: 5px; }
+
+    a { color: var(--primary-text); }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.9em;
+      background: var(--surface-2);
+      padding: 2px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+    }
+
+    .code-wrap {
+      position: relative;
+      margin: 10px 0 16px;
+    }
+
+    pre {
+      margin: 0;
+      padding: 14px 16px;
+      padding-right: 74px;
+      background: var(--code-bg);
+      color: #e2e8f0;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+
+    pre code {
+      background: none;
+      border: none;
+      padding: 0;
+      color: inherit;
+      font-size: inherit;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: #1e293b;
+      color: #cbd5e1;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover { background: #334155; color: #fff; }
+    .copy-btn.copied { background: #15803d; border-color: #16a34a; color: #fff; }
+
+    .callout {
+      border-radius: 9px;
+      padding: 12px 15px;
+      margin: 12px 0;
+      border-left: 4px solid var(--primary);
+      background: var(--primary-soft);
+      font-size: 14px;
+    }
+
+    .callout strong.callout-title {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .callout-tip { border-left-color: var(--success); background: var(--success-bg); }
+    .callout-warn { border-left-color: var(--warn); background: var(--warn-bg); }
+    .callout-danger { border-left-color: var(--danger); background: var(--danger-bg); }
+
+    .diagram-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      overflow-x: auto;
+      margin: 10px 0 14px;
+    }
+
+    .diagram-box svg {
+      display: block;
+      margin: 0 auto;
+      max-width: 100%;
+      height: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      margin-top: 8px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    @media (max-width: 900px) {
+      .page { grid-template-columns: 1fr; }
+      .toc { position: static; }
+    }
+
+    @media print {
+      .topbar, .toc, .copy-btn { display: none !important; }
+      .page { display: block; padding: 0; }
+      section, .hero { break-inside: avoid; border: 1px solid #cbd5e1; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>🏠 Real Estates Watcher</span>
+      <span class="tag">GCP Deployment Guide</span>
+    </div>
+    <div class="topbar-actions">
+      <button class="theme-btn" id="tocToggle" type="button" aria-expanded="false" aria-controls="guideToc">☰ Contents</button>
+      <button class="theme-btn" id="themeToggle" type="button">☀️ Light</button>
+    </div>
+  </header>
+
+  <div class="page">
+    <nav class="toc" id="guideToc" aria-label="Table of contents">
+      <div class="toc-header">
+        <h2>Contents</h2>
+        <button class="toc-close" id="tocClose" type="button" title="Hide contents" aria-label="Hide contents">×</button>
+      </div>
+      <a href="#automated">Quick Start (Script)</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#prerequisites">Prerequisites</a>
+      <a href="#step-1">1. Configure gcloud &amp; APIs</a>
+      <a href="#step-2">2. Artifact Registry &amp; Push</a>
+      <a href="#step-3">3. Create Compute Engine VM</a>
+      <a href="#step-4">4. Prepare Docker on VM</a>
+      <a href="#step-5">5. Upload Config &amp; Cookies</a>
+      <a href="#step-6">6. Docker Compose &amp; Start</a>
+      <a href="#step-7">7. Secure Dashboard Access</a>
+      <a href="#step-8">8. Google Cloud Logging</a>
+      <a href="#rebuild-push">Rebuilding &amp; Pushing Updates</a>
+      <a href="#day-2">Day-2 Operations</a>
+      <a href="#troubleshooting">Troubleshooting</a>
+    </nav>
+
+    <main>
+      <div class="hero">
+        <h1>Deploying Real Estates Watcher &amp; Dashboard on Google Cloud</h1>
+        <p>Step-by-step guide to building the container image, pushing to <strong>Artifact Registry</strong>, running on a <strong>Compute Engine VM</strong>, securing dashboard access, and managing instances &amp; databases in production.</p>
+      </div>
+
+      <div class="pinned-commands" aria-label="Pinned quick commands">
+        <div class="pinned-card">
+          <div class="pinned-card-head">
+            <h3>📌 Connect to VM (SSH)</h3>
+            <p>Replace <code>&lt;USER&gt;</code> and <code>&lt;EXTERNAL_IP&gt;</code> with your VM values</p>
+          </div>
+          <div class="code-wrap">
+            <button class="copy-btn" type="button">Copy</button>
+            <pre><code>ssh -i "$env:USERPROFILE\.ssh\rew_ed25519" &lt;USER&gt;@&lt;EXTERNAL_IP&gt;</code></pre>
+          </div>
+        </div>
+        <div class="pinned-card">
+          <div class="pinned-card-head">
+            <h3>📌 Open Dashboard (Port Forward)</h3>
+            <p>Visit <code>http://localhost:8080</code> — or double-click <a href="../scripts/open-dashboard.cmd"><code>scripts/open-dashboard.cmd</code></a></p>
+          </div>
+          <div class="code-wrap">
+            <button class="copy-btn" type="button">Copy</button>
+            <pre><code>ssh -i "$env:USERPROFILE\.ssh\rew_ed25519" -L 8080:127.0.0.1:8080 &lt;USER&gt;@&lt;EXTERNAL_IP&gt;</code></pre>
+          </div>
+        </div>
+      </div>
+
+      <section id="automated">
+        <h2>Quick Start — Automated Script (Recommended)</h2>
+        <p>Instead of running every step below manually, use the idempotent PowerShell script at <a href="../scripts/deploy-gcp.ps1"><code>scripts/deploy-gcp.ps1</code></a>. It handles APIs, Artifact Registry, Podman/Docker auth, building &amp; pushing both <code>:&lt;version&gt;</code> and <code>:latest</code>, creating the Debian 13 VM, generating/registering an <code>ed25519</code> SSH key (avoiding reserved usernames like <code>mail</code>), installing Docker Engine &amp; Compose V2, preparing UID <code>10042</code> folders, writing <code>docker-compose.yml</code> &amp; <code>.env</code>, and starting the container.</p>
+
+        <h3>First-time full setup</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>.\scripts\deploy-gcp.ps1</code></pre>
+        </div>
+
+        <h3>Update an existing VM to the latest version &amp; open the dashboard</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>.\scripts\deploy-gcp.ps1 -ProjectId YOUR_PROJECT_ID -Zone europe-west3-b -UpdateOnly -OpenTunnel</code></pre>
+        </div>
+        <p>Once the tunnel opens, visit <code>http://localhost:8080</code> and click <strong>+ Create New Instance</strong> (or <strong>Import .ini File</strong>) directly in the dashboard.</p>
+      </section>
+
+      <section id="architecture">
+        <h2>Architecture on Google Cloud</h2>
+        <div class="diagram-box">
+          <svg viewBox="0 0 820 230" width="820" height="230" role="img" aria-label="Google Cloud Deployment Architecture">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b" />
+              </marker>
+            </defs>
+            <!-- Browser -->
+            <rect x="12" y="75" width="130" height="64" rx="10" fill="#1e293b" stroke="#3b82f6" stroke-width="1.5"/>
+            <text x="77" y="102" fill="#e2e8f0" font-size="13" font-weight="700" text-anchor="middle">Your Browser</text>
+            <text x="77" y="122" fill="#94a3b8" font-size="11" text-anchor="middle">Dashboard UI</text>
+
+            <!-- Artifact Registry -->
+            <rect x="12" y="12" width="130" height="46" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.2"/>
+            <text x="77" y="32" fill="#e2e8f0" font-size="11.5" font-weight="700" text-anchor="middle">Artifact Registry</text>
+            <text x="77" y="48" fill="#94a3b8" font-size="10.5" text-anchor="middle">europe-west3</text>
+
+            <!-- VM Container -->
+            <rect x="225" y="12" width="420" height="206" rx="12" fill="rgba(59,130,246,0.06)" stroke="#3b82f6" stroke-dasharray="5 4" stroke-width="1.5"/>
+            <text x="242" y="34" fill="#60a5fa" font-size="12" font-weight="700">Compute Engine VM (Debian 13 · e2-small · ~/rew/)</text>
+
+            <!-- Dashboard Supervisor -->
+            <rect x="245" y="52" width="180" height="66" rx="9" fill="#1e293b" stroke="#22c55e" stroke-width="1.5"/>
+            <text x="335" y="78" fill="#e2e8f0" font-size="12.5" font-weight="700" text-anchor="middle">Dashboard Supervisor</text>
+            <text x="335" y="96" fill="#94a3b8" font-size="11" text-anchor="middle">Node.js · port 8080</text>
+            <text x="335" y="110" fill="#4ade80" font-size="10" text-anchor="middle">UID 10042 · Basic Auth</text>
+
+            <!-- Watchers -->
+            <rect x="462" y="48" width="165" height="36" rx="7" fill="#1e293b" stroke="#64748b"/>
+            <text x="544" y="70" fill="#e2e8f0" font-size="11.5" text-anchor="middle">Watcher 1 + Chromium</text>
+
+            <rect x="462" y="94" width="165" height="36" rx="7" fill="#1e293b" stroke="#64748b"/>
+            <text x="544" y="116" fill="#e2e8f0" font-size="11.5" text-anchor="middle">Watcher 2 + Chromium</text>
+
+            <!-- Volumes -->
+            <rect x="245" y="146" width="382" height="54" rx="8" fill="#0f172a" stroke="#475569"/>
+            <text x="436" y="168" fill="#cbd5e1" font-size="12" font-weight="700" text-anchor="middle">Persistent Host Volumes (UID 10042)</text>
+            <text x="436" y="187" fill="#94a3b8" font-size="11" text-anchor="middle">instances/ · data/ (SQLite) · output/ · dashboard-data/ · cookies.json</text>
+
+            <!-- Cloud Logging -->
+            <rect x="682" y="66" width="126" height="56" rx="9" fill="#1e293b" stroke="#f59e0b" stroke-width="1.2"/>
+            <text x="745" y="90" fill="#e2e8f0" font-size="11.5" font-weight="700" text-anchor="middle">Cloud Logging</text>
+            <text x="745" y="108" fill="#fcd34d" font-size="10.5" text-anchor="middle">Optional [gcloud]</text>
+
+            <!-- Arrows -->
+            <line x1="142" y1="104" x2="242" y2="88" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+            <text x="186" y="84" fill="#94a3b8" font-size="10" text-anchor="middle">SSH / HTTPS</text>
+            <line x1="142" y1="35" x2="222" y2="60" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+            <line x1="425" y1="78" x2="459" y2="66" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="425" y1="92" x2="459" y2="112" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="335" y1="118" x2="335" y2="143" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+            <line x1="627" y1="90" x2="679" y2="94" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+          </svg>
+        </div>
+
+        <div class="callout callout-tip">
+          <strong class="callout-title">Why Compute Engine VM instead of Cloud Run?</strong>
+          Real Estates Watcher runs continuous background timers, launches headless Chromium via Puppeteer, and persists SQLite databases (<code>[storage]</code>), editable <code>config.ini</code> files, and run history. A small VM (<code>e2-small</code>, 2 vCPU / 2 GB RAM) supports SQLite natively without GCS FUSE caveats and is typically cheaper than keeping Cloud Run warm with <code>--min-instances=1 --no-cpu-throttling</code>.
+        </div>
+      </section>
+
+      <section id="prerequisites">
+        <h2>Prerequisites</h2>
+        <ul>
+          <li>A <strong>Google Cloud project</strong> with billing enabled.</li>
+          <li><a href="https://cloud.google.com/sdk/docs/install" target="_blank" rel="noopener noreferrer">Google Cloud CLI (<code>gcloud</code>)</a> installed on your local machine.</li>
+          <li><strong>Podman</strong> or <strong>Docker</strong> installed locally to build and push the image.</li>
+          <li>At least one prepared <code>config.ini</code> (and <code>cookies.json</code> if watching dynamic portals like <em>Sreality.cz</em>).</li>
+        </ul>
+      </section>
+
+      <section id="step-1">
+        <h2><span class="step-num">1</span> Configure <code>gcloud</code> &amp; Enable APIs</h2>
+        <p>Run on your local machine (PowerShell — replace <code>YOUR_PROJECT_ID</code> with your actual GCP project ID):</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>$PROJECT_ID = "YOUR_PROJECT_ID"
+$REGION     = "europe-west3"          # Frankfurt (low latency for CZ portals)
+$ZONE       = "$REGION-a"
+$REPO       = "real-estates-watcher"
+$IMAGE      = "$REGION-docker.pkg.dev/$PROJECT_ID/$REPO/watcher:latest"
+
+gcloud auth login
+gcloud config set project $PROJECT_ID
+gcloud services enable artifactregistry.googleapis.com compute.googleapis.com logging.googleapis.com</code></pre>
+        </div>
+      </section>
+
+      <section id="step-2">
+        <h2><span class="step-num">2</span> Create Artifact Registry &amp; Push the Image</h2>
+        <ol>
+          <li>Create the Docker repository in Artifact Registry (one-time):</li>
+        </ol>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>gcloud artifacts repositories create $REPO `
+  --repository-format=docker `
+  --location=$REGION `
+  --description="Real Estates Watcher container images"</code></pre>
+        </div>
+
+        <ol start="2">
+          <li>Authenticate Podman / Docker with Artifact Registry:</li>
+        </ol>
+        <p>If you are using <strong>Podman</strong> (recommended on Windows without Docker Desktop), pipe a short-lived <code>gcloud</code> access token into <code>podman login</code> (valid for ~1 hour):</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>gcloud auth print-access-token | podman login -u oauth2accesstoken --password-stdin "$REGION-docker.pkg.dev"</code></pre>
+        </div>
+        <p>If you are using <strong>Docker</strong> instead:</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>gcloud auth configure-docker "$REGION-docker.pkg.dev"</code></pre>
+        </div>
+
+        <ol start="3">
+          <li>Build for <code>linux/amd64</code> and push from the repository root (replace <code>podman</code> with <code>docker</code> if using Docker):</li>
+        </ol>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>podman build --platform linux/amd64 -t $IMAGE .
+podman push $IMAGE</code></pre>
+        </div>
+      </section>
+
+      <section id="step-3">
+        <h2><span class="step-num">3</span> Create the Compute Engine VM</h2>
+        <div class="callout">
+          <strong class="callout-title">Memory Sizing</strong>
+          Chromium (used by Puppeteer for <em>Sreality.cz</em>, <em>Flatzone.cz</em>, <em>M&amp;M Reality</em>) needs ~1–2 GB RAM. Use at least <code>e2-small</code> (2 GB RAM), or <code>e2-medium</code> (4 GB RAM) if running 3+ instances simultaneously.
+        </div>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>gcloud compute instances create rew-vm `
+  --zone=$ZONE `
+  --machine-type=e2-small `
+  --boot-disk-size=20GB `
+  --boot-disk-type=pd-balanced `
+  --image-family=debian-12 `
+  --image-project=debian-cloud `
+  --scopes=cloud-platform `
+  --tags=rew-dashboard</code></pre>
+        </div>
+      </section>
+
+      <section id="step-4">
+        <h2><span class="step-num">4</span> Prepare Docker &amp; Volumes on the VM</h2>
+        <p>SSH into the VM:</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>gcloud compute ssh rew-vm --zone=$ZONE</code></pre>
+        </div>
+        <div class="callout callout-tip">
+          <strong class="callout-title">Windows / Debian 13: PuTTY &ldquo;Server refused our key&rdquo; or <code>Permission denied</code>?</strong>
+          <ul style="margin:6px 0 8px;">
+            <li><strong>Debian 13 (Trixie)</strong> runs OpenSSH 10, which rejects legacy <code>ssh-rsa</code> (SHA-1) signatures sent by <code>gcloud</code>&rsquo;s bundled PuTTY on Windows. Use Windows&rsquo; built-in OpenSSH client with an <code>ed25519</code> key instead.</li>
+            <li><strong>Avoid reserved Debian system usernames</strong> (such as <code>mail</code>, which is UID 8 with <code>/usr/sbin/nologin</code>). Pick a regular username like <code>martin</code> or <code>rew</code>.</li>
+          </ul>
+          <div class="code-wrap" style="margin-bottom:6px;">
+            <button class="copy-btn" type="button">Copy</button>
+            <pre><code># 1. Generate a modern ed25519 key
+ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\rew_ed25519" -C "martin"
+
+# 2. Add the public key to the VM metadata (replace rew-vm and username if needed)
+$pubKey = (Get-Content "$env:USERPROFILE\.ssh\rew_ed25519.pub" -Raw).Trim()
+$tmpFile = "$env:TEMP\rew-ssh-keys.txt"
+Set-Content -Path $tmpFile -Value "martin:$pubKey" -NoNewline
+gcloud compute instances add-metadata rew-vm --zone=$ZONE --metadata-from-file ssh-keys=$tmpFile
+
+# 3. Connect with built-in OpenSSH
+ssh -i "$env:USERPROFILE\.ssh\rew_ed25519" &lt;USER&gt;@&lt;EXTERNAL_IP&gt;</code></pre>
+          </div>
+          You can also click <strong>SSH</strong> directly in <strong>Google Cloud Console → Compute Engine → VM instances</strong>.
+        </div>
+
+        <p>Inside the VM, install Docker Engine &amp; Compose V2 from Docker&rsquo;s official Debian repository, configure Artifact Registry auth, and create the host directories:</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code># 1. Add Docker's official GPG key &amp; APT repository (works on Debian 12 &amp; 13)
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+
+echo \
+  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian \
+  $(. /etc/os-release &amp;&amp; echo "$VERSION_CODENAME") stable" | \
+  sudo tee /etc/apt/sources.list.d/docker.list &gt; /dev/null
+
+# 2. Install Docker Engine + Compose V2 plugin
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo usermod -aG docker "$USER"
+newgrp docker
+
+# 3. Verify &amp; configure Artifact Registry auth
+docker compose version
+gcloud auth configure-docker europe-west3-docker.pkg.dev --quiet
+
+# 4. Create persistent directories with UID 10042 ownership
+mkdir -p ~/rew/instances/default ~/rew/dashboard-data ~/rew/data ~/rew/output
+echo "[]" &gt; ~/rew/cookies.json
+sudo chown -R 10042:10042 ~/rew/instances ~/rew/dashboard-data ~/rew/data ~/rew/output ~/rew/cookies.json</code></pre>
+        </div>
+
+        <div class="callout callout-warn">
+          <strong class="callout-title">UID 10042 Ownership</strong>
+          The container runs as non-root user <code>10042</code>. Setting <code>chown -R 10042:10042</code> ensures the dashboard can edit <code>config.ini</code>, save <code>cookies.json</code>, persist <code>dashboard-data/</code>, and write SQLite/HTML files without permission errors.
+        </div>
+      </section>
+
+      <section id="step-5">
+        <h2><span class="step-num">5</span> Upload Your Config &amp; Cookies <em>(Optional)</em></h2>
+        <div class="callout callout-tip">
+          <strong class="callout-title">Skip this step if you prefer the dashboard UI</strong>
+          On your first visit to the dashboard, click <strong>+ Create New Instance</strong> (or <strong>Import .ini File</strong>) right in the browser to create <code>instances/&lt;name&gt;/config.ini</code> and paste your <code>cookies.json</code> under <strong>Configuration → Node.js Web Scraper → Edit / Paste Cookies JSON</strong>.
+        </div>
+        <p>If you prefer uploading files beforehand from a new terminal on your local machine:</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>gcloud compute scp instances/default/config.ini rew-vm:~/rew/instances/default/config.ini --zone=$ZONE
+gcloud compute scp cookies.json rew-vm:~/rew/cookies.json --zone=$ZONE</code></pre>
+        </div>
+        <p>Or using Windows OpenSSH (if <code>gcloud</code>&rsquo;s PuTTY refuses the key on Debian 13):</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>scp -i "$env:USERPROFILE\.ssh\rew_ed25519" instances/default/config.ini &lt;USER&gt;@&lt;EXTERNAL_IP&gt;:~/rew/instances/default/config.ini
+scp -i "$env:USERPROFILE\.ssh\rew_ed25519" cookies.json &lt;USER&gt;@&lt;EXTERNAL_IP&gt;:~/rew/cookies.json</code></pre>
+        </div>
+        <p>Back on the VM, restore ownership after <code>scp</code>:</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>sudo chown -R 10042:10042 ~/rew/instances ~/rew/cookies.json</code></pre>
+        </div>
+        <div class="callout">
+          <strong class="callout-title">Container Paths Checklist</strong>
+          Inside <code>config.ini</code>, verify:
+          <ul>
+            <li><code>[nodejs]</code>: <code>path_to_node_executable=</code> (blank), <code>path_to_script=./scraper/index.js</code>, <code>path_to_cookies_file=./scraper/cookies.json</code></li>
+            <li><code>[storage]</code>: <code>enabled=true</code>, <code>provider=Sqlite</code>, <code>path=/app/data/default.db</code> <em>(recommended so seen ads persist across restarts)</em></li>
+            <li><code>[file]</code>: <code>main_path=/app/output/ads.html</code>, <code>new_posts_path=/app/output/newAds.html</code></li>
+          </ul>
+          You can also paste <code>cookies.json</code> directly in the dashboard UI under <strong>Configuration → Node.js Web Scraper → Edit / Paste Cookies JSON</strong>.
+        </div>
+      </section>
+
+      <section id="step-6">
+        <h2><span class="step-num">6</span> Create <code>docker-compose.yml</code> &amp; Start</h2>
+        <p>Create <code>~/rew/docker-compose.yml</code> on the VM (replace <code>YOUR_PROJECT_ID</code> and <code>REPLACE_WITH_STRONG_PASSWORD</code>):</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>services:
+  watcher:
+    image: europe-west3-docker.pkg.dev/YOUR_PROJECT_ID/real-estates-watcher/watcher:latest
+    container_name: real-estates-watcher
+    restart: unless-stopped
+    init: true
+    shm_size: "1gb" # Prevents Chromium crashes on small default /dev/shm
+    security_opt:
+      - seccomp=unconfined # Allows Chromium sandbox inside Docker on Debian 13 / Ubuntu 23.10+
+    entrypoint: ["node", "/app/dashboard/server.js"]
+    ports:
+      - "127.0.0.1:8080:8080" # Only reachable via SSH tunnel or reverse proxy
+    environment:
+      PORT: "8080"
+      WATCHER_BIN: "/app/RealEstatesWatcher.UI.Console"
+      WATCHER_CWD: "/app"
+      INSTANCES_DIR: "/app/instances"
+      DASHBOARD_DATA_DIR: "/app/dashboard-data"
+      DASHBOARD_USER: "admin"
+      DASHBOARD_PASSWORD: "REPLACE_WITH_STRONG_PASSWORD"
+    volumes:
+      - ./instances:/app/instances
+      - ./dashboard-data:/app/dashboard-data
+      - ./cookies.json:/app/scraper/cookies.json
+      - ./data:/app/data
+      - ./output:/app/output</code></pre>
+        </div>
+
+        <p>Pull and start the container:</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>cd ~/rew
+docker compose pull
+docker compose up -d
+docker compose logs -f</code></pre>
+        </div>
+      </section>
+
+      <section id="step-7">
+        <h2><span class="step-num">7</span> Access the Dashboard Securely</h2>
+
+        <h3>Option A: SSH Tunnel (Simplest &amp; Safest — Zero Public Ports)</h3>
+        <p>Run from your local PC whenever you want to open the dashboard (recommended on Windows / Debian 13):</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>ssh -i "$env:USERPROFILE\.ssh\rew_ed25519" -L 8080:127.0.0.1:8080 &lt;USER&gt;@&lt;EXTERNAL_IP&gt;</code></pre>
+        </div>
+        <p>Or using <code>gcloud</code> (note the single quotes around <code>'--'</code> in PowerShell so <code>-L</code> isn&rsquo;t swallowed as a <code>gcloud</code> flag):</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>gcloud compute ssh rew-vm --zone=$ZONE '--' -L 8080:127.0.0.1:8080</code></pre>
+        </div>
+        <p>Then open <code>http://localhost:8080</code> in your browser and sign in with <code>DASHBOARD_USER</code> / <code>DASHBOARD_PASSWORD</code>.</p>
+
+        <h3>Option B: Public HTTPS with Caddy (For Phone / Any Browser)</h3>
+        <div class="callout callout-danger">
+          <strong class="callout-title">Never expose plain HTTP port 8080 publicly</strong>
+          HTTP Basic Auth sends credentials in base64 and must always be wrapped in HTTPS when exposed on the public internet.
+        </div>
+        <ol>
+          <li>Reserve a static external IP for <code>rew-vm</code> and point a DNS <code>A</code> record (e.g. <code>watcher.yourdomain.com</code>) to it.</li>
+          <li>Open ports 80 &amp; 443 in GCP Firewall:</li>
+        </ol>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>gcloud compute firewall-rules create allow-rew-https `
+  --allow=tcp:80,tcp:443 `
+  --target-tags=rew-dashboard</code></pre>
+        </div>
+        <ol start="3">
+          <li>Install <strong>Caddy</strong> on the VM for automatic Let's Encrypt HTTPS (<code>flush_interval -1</code> keeps SSE Live Logs unbuffered):</li>
+        </ol>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>sudo apt-get install -y caddy
+sudo tee /etc/caddy/Caddyfile &gt; /dev/null &lt;&lt;'EOF'
+watcher.yourdomain.com {
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}
+EOF
+sudo systemctl reload caddy</code></pre>
+        </div>
+      </section>
+
+      <section id="step-8">
+        <h2><span class="step-num">8</span> Optional — Enable Google Cloud Logging</h2>
+        <p>In the dashboard's <strong>Configuration → Google Cloud Logging</strong> (<code>[gcloud]</code>) section:</p>
+        <ol>
+          <li>Check <strong>Enabled</strong>.</li>
+          <li>Set an <strong>Application ID</strong> (e.g. <code>brno-flats</code>).</li>
+          <li>Click <strong>Save &amp; Restart</strong>.</li>
+        </ol>
+        <p>Because the container runs in Release mode on GCE with <code>--scopes=cloud-platform</code>, logs appear automatically in <strong>Google Cloud Console → Logging → Logs Explorer</strong>.</p>
+      </section>
+
+      <section id="rebuild-push">
+        <h2>Rebuilding &amp; Pushing a New Image Version</h2>
+        <div class="callout callout-tip">
+          <strong class="callout-title">One-command shortcut</strong>
+          Run <a href="../scripts/deploy-gcp.ps1"><code>.\scripts\deploy-gcp.ps1</code></a><code> -ProjectId YOUR_PROJECT_ID -Zone europe-west3-b -UpdateOnly</code> to automate all steps below while keeping your existing <code>~/rew/.env</code> password, configs, cookies, and SQLite databases intact.
+        </div>
+        <p>Or, manually whenever you pull new commits or cut a new release tag (e.g. <code>2.0.1</code>), follow these steps:</p>
+
+        <h3>1. Prepare variables &amp; source (local PowerShell)</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>cd "D:\Personal\Real Estates Watcher"
+git pull origin main   # or: git checkout v2.0.1
+
+$PROJECT_ID = "YOUR_PROJECT_ID"
+$REGION     = "europe-west3"
+$REPO       = "real-estates-watcher"
+$VERSION    = "2.0.1"
+$BASE_IMAGE = "$REGION-docker.pkg.dev/$PROJECT_ID/$REPO/watcher"</code></pre>
+        </div>
+
+        <h3>2. Refresh Artifact Registry login</h3>
+        <p>For <strong>Podman</strong> (access tokens expire after ~1 hour):</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>gcloud auth print-access-token | podman login -u oauth2accesstoken --password-stdin "$REGION-docker.pkg.dev"</code></pre>
+        </div>
+        <p><em>(For <strong>Docker</strong>, skip this if you already ran <code>gcloud auth configure-docker</code>.)</em></p>
+
+        <h3>3. Build &amp; push both versioned tag and <code>:latest</code></h3>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code># Build once and tag as both :latest and :2.0.1
+podman build --platform linux/amd64 -t "${BASE_IMAGE}:latest" -t "${BASE_IMAGE}:${VERSION}" .
+
+# Push both tags to Artifact Registry (replace podman with docker if needed)
+podman push "${BASE_IMAGE}:${VERSION}"
+podman push "${BASE_IMAGE}:latest"</code></pre>
+        </div>
+
+        <h3>4. Pull &amp; restart on the VM</h3>
+        <p>Run inside your SSH session on the VM (all mounted volumes under <code>~/rew/</code> stay untouched):</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>cd ~/rew
+docker compose pull
+docker compose up -d
+docker compose logs -f --tail=30</code></pre>
+        </div>
+        <p>Or trigger it in one line from your local machine using OpenSSH:</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code>ssh -i "$env:USERPROFILE\.ssh\rew_ed25519" &lt;USER&gt;@&lt;EXTERNAL_IP&gt; "cd ~/rew &amp;&amp; docker compose pull &amp;&amp; docker compose up -d"</code></pre>
+        </div>
+
+        <h3>5. Optional cleanup &amp; rollback</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">Copy</button>
+          <pre><code># Remove old unused images on the VM to free disk space
+docker image prune -f</code></pre>
+        </div>
+        <div class="callout callout-tip">
+          <strong class="callout-title">Easy Rollback</strong>
+          Because each release is pushed with its own version tag (e.g. <code>:2.0.0</code>, <code>:2.0.1</code>), rolling back is as simple as changing the <code>image:</code> line in <code>~/rew/docker-compose.yml</code> to the previous version tag and running <code>docker compose pull &amp;&amp; docker compose up -d</code>.
+        </div>
+      </section>
+
+      <section id="day-2">
+        <h2>Day-2 Operations</h2>
+
+        <h3>Adding Another Instance</h3>
+        <p>With <strong><code>v2.0.1+</code></strong>, no SSH commands are needed:</p>
+        <ol>
+          <li>Click <strong>+ Add</strong> in the dashboard sidebar and choose <strong>New</strong> (or <strong>Import .ini</strong>).</li>
+          <li>Enter a name (e.g. <code>prague-houses</code>) and click <strong>Create &amp; Configure</strong>. The dashboard automatically creates <code>instances/prague-houses/config.ini</code> (owned by UID <code>10042</code>) with its own separate SQLite database path (<code>data/prague-houses.db</code>).</li>
+          <li>Add your portals, click <strong>Save Config</strong>, and toggle the instance <strong>ON</strong>.</li>
+        </ol>
+
+        <h3>Backing Up &amp; Migrating Databases</h3>
+        <ul>
+          <li><strong>Retiring an instance</strong>: Click <strong>Export &amp; Stop</strong> to download <code>ad-posts-&lt;name&gt;.db</code>, and <strong>Export .ini</strong> to download <code>config-&lt;name&gt;.ini</code>.</li>
+          <li><strong>Starting a new instance with history</strong>: Enable <code>[storage]</code>, save, and click <strong>Import DB</strong> to upload the <code>.db</code> / <code>.json</code> file for a warm start.</li>
+        </ul>
+      </section>
+
+      <section id="troubleshooting">
+        <h2>Troubleshooting</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Symptom</th>
+              <th>Cause</th>
+              <th>Fix</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>EACCES</code> / <code>EROFS</code> when saving config or cookies</td>
+              <td>Host directory owned by <code>root</code> or <code>$USER</code> instead of UID <code>10042</code></td>
+              <td>Run <code>sudo chown -R 10042:10042 ~/rew/instances ~/rew/dashboard-data ~/rew/data ~/rew/output ~/rew/cookies.json</code></td>
+            </tr>
+            <tr>
+              <td>Chromium fails with <code>FATAL:zygote_host_impl_linux.cc:145 No usable sandbox!</code></td>
+              <td>Docker&rsquo;s default seccomp profile blocks Chromium user namespaces on Debian 13 / Ubuntu 23.10+</td>
+              <td>Add <code>security_opt: ["seccomp=unconfined"]</code> to the <code>watcher</code> service in <code>docker-compose.yml</code> and recreate with <code>docker compose up -d</code></td>
+            </tr>
+            <tr>
+              <td>Chromium crashes or <em>Sreality.cz</em> times out</td>
+              <td>Default Docker <code>/dev/shm</code> (64 MB) too small or VM out of RAM</td>
+              <td>Ensure <code>shm_size: "1gb"</code> and <code>init: true</code> are set in <code>docker-compose.yml</code>, and VM has ≥ 2 GB RAM (<code>e2-small</code>)</td>
+            </tr>
+            <tr>
+              <td>Live Logs lag behind a reverse proxy</td>
+              <td>Reverse proxy buffering SSE stream</td>
+              <td>Set <code>flush_interval -1</code> in Caddy (or <code>proxy_buffering off;</code> in Nginx)</td>
+            </tr>
+            <tr>
+              <td><code>docker compose pull</code> returns <code>403</code></td>
+              <td>VM service account lacks Artifact Registry Reader role</td>
+              <td>Grant <code>roles/artifactregistry.reader</code> to the VM's service account in IAM</td>
+            </tr>
+            <tr>
+              <td>PuTTY shows <code>Server refused our key</code> on Windows</td>
+              <td>Debian 13 (Trixie) OpenSSH 10 rejects legacy <code>ssh-rsa</code> SHA-1 signatures sent by <code>gcloud</code>&rsquo;s bundled PuTTY</td>
+              <td>Generate an <code>ed25519</code> key and use built-in OpenSSH: <code>ssh -i "$env:USERPROFILE\.ssh\rew_ed25519" &lt;USER&gt;@&lt;EXTERNAL_IP&gt;</code> (see Step 4)</td>
+            </tr>
+            <tr>
+              <td><code>Permission denied (publickey)</code> even with OpenSSH &amp; <code>ed25519</code></td>
+              <td>Username matches a built-in Debian system account (e.g. Windows user <code>mail</code> conflicts with Debian UID 8 <code>/usr/sbin/nologin</code>)</td>
+              <td>Register the key in VM <code>ssh-keys</code> metadata under a regular username like <code>martin</code> or <code>rew</code> instead of <code>mail</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const themeBtn = document.getElementById('themeToggle');
+    const syncThemeBtn = () => {
+      const isLight = document.documentElement.dataset.theme === 'light';
+      themeBtn.textContent = isLight ? '🌙 Dark' : '☀️ Light';
+    };
+    syncThemeBtn();
+    themeBtn.addEventListener('click', () => {
+      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = next;
+      localStorage.setItem('rew-guide-theme', next);
+      syncThemeBtn();
+    });
+
+    const tocToggle = document.getElementById('tocToggle');
+    const tocClose = document.getElementById('tocClose');
+    const syncTocBtn = () => {
+      const isOpen = document.documentElement.dataset.toc === 'open';
+      tocToggle.textContent = isOpen ? '✕ Hide Contents' : '☰ Contents';
+      tocToggle.setAttribute('aria-expanded', String(isOpen));
+    };
+    const setTocState = (state) => {
+      document.documentElement.dataset.toc = state;
+      localStorage.setItem('rew-guide-toc', state);
+      syncTocBtn();
+    };
+    syncTocBtn();
+    tocToggle.addEventListener('click', () => {
+      setTocState(document.documentElement.dataset.toc === 'open' ? 'hidden' : 'open');
+    });
+    tocClose.addEventListener('click', () => setTocState('hidden'));
+
+    document.querySelectorAll('.copy-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const code = btn.parentElement.querySelector('pre code')?.innerText ?? '';
+        try {
+          await navigator.clipboard.writeText(code);
+          btn.textContent = 'Copied!';
+          btn.classList.add('copied');
+          setTimeout(() => {
+            btn.textContent = 'Copy';
+            btn.classList.remove('copied');
+          }, 1800);
+        } catch {
+          btn.textContent = 'Failed';
+        }
+      });
+    });
+  </script>
+</body>
+</html>

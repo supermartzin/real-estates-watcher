@@ -1009,8 +1009,10 @@ select:focus {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  margin-top: 16px;
+  gap: 14px;
+  margin-top: 8px;
+  padding: 18px 0 28px;
+  flex-shrink: 0;
 }
 
 /* Config Form */
@@ -1479,26 +1481,61 @@ select.input-invalid {
 /* Toast */
 .toast-container {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
   z-index: 1000;
+  pointer-events: none;
+  max-width: min(520px, calc(100vw - 32px));
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-left: 4px solid var(--primary);
   color: var(--text);
   padding: 10px 14px;
-  border-radius: 8px;
+  border-radius: 9px;
   font-size: 13px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  animation: toast-in 0.18s ease-out;
+  cursor: pointer;
 }
 .toast.toast-success { border-left-color: var(--success); }
 .toast.toast-error { border-left-color: var(--danger); }
+
+.toast-close {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 2px;
+  margin-left: 4px;
+  cursor: pointer;
+}
+.toast-close:hover {
+  color: var(--text);
+}
 
 @media (max-width: 860px) {
   body {

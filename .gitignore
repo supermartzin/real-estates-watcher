@@ -362,3 +362,4 @@ RealEstatesWatcher.UI.Console/config.ini
 /data/
 /output/
 /cookies.json
+/scripts/.dashboard-target.env

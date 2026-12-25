@@ -16,7 +16,8 @@ public partial class BezrealitkyCzAdsPortal(string watchedUrl,
 
     public override string Name => "Bezrealitky.cz";
 
-    protected override string GetPathToAdsElements() => "(//section[contains(@class,'box')])[last()]/article";
+    protected override string GetPathToAdsElements() =>
+        "//section[contains(@class,'box') and not(contains(@class,'Carousel'))]/article[contains(@class,'propertyCard')]";
 
     protected override RealEstateAdPost ParseRealEstateAdPost(HtmlNode node) => new()
     {

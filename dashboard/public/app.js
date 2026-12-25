@@ -96,9 +96,32 @@ function showToast(message, type = 'info') {
   const container = $('toastContainer');
   const el = document.createElement('div');
   el.className = `toast toast-${type}`;
-  el.textContent = message;
+  el.setAttribute('role', type === 'error' ? 'alert' : 'status');
+
+  const text = document.createElement('span');
+  text.textContent = message;
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'toast-close';
+  closeBtn.setAttribute('aria-label', 'Dismiss notification');
+  closeBtn.textContent = '×';
+
+  let timer = null;
+  const dismiss = () => {
+    if (timer) clearTimeout(timer);
+    el.remove();
+  };
+
+  el.addEventListener('click', dismiss);
+  closeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    dismiss();
+  });
+
+  el.append(text, closeBtn);
   container.appendChild(el);
-  setTimeout(() => el.remove(), 4000);
+  timer = setTimeout(dismiss, type === 'error' ? 6000 : 4000);
 }
 
 async function api(url, options = {}) {

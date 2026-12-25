@@ -1,3 +1,5 @@
+using System.Reflection;
+using HtmlAgilityPack;
 using RealEstatesWatcher.AdsPortals.BezrealitkyCz;
 using RealEstatesWatcher.Models;
 
@@ -5,6 +7,42 @@ namespace RealEstatesWatcher.Tests;
 
 public class BezrealitkyCzAdsPortalTests : PortalParserTestBase
 {
+    [Fact]
+    public void SelectsListingsWhenTrailingCarouselSectionIsPresent()
+    {
+        const string pageHtml = """
+            <section class="box Section_section__gjwvr section mb-0"></section>
+            <section class="box Section_section__gjwvr section mb-md-10 mb-6">
+                <article class="PropertyCard_propertyCard__moO_5 propertyCard">
+                    <span class="propertyCardLabel">Prodej bytu</span>
+                    <span class="propertyCardAddress">Praha 10</span>
+                    <div class="propertyCardContent"><p>Bright flat</p></div>
+                    <h2 class="propertyCardHeadline"><a href="https://www.bezrealitky.test/listing/10">Detail</a></h2>
+                    <span class="propertyPriceAmount">7 990 000 Kč</span>
+                    <ul><li class="featuresListItem">3+kk</li><li class="featuresListItem">58 m²</li></ul>
+                </article>
+            </section>
+            <section class="box Section_section__gjwvr section PropertyCardCarousel_propertyCardCarouselSection__ts7NT">
+                <article class="PropertyCard_propertyCard__moO_5 propertyCard">
+                    <h2 class="propertyCardHeadline"><a href="https://www.bezrealitky.test/listing/carousel">Carousel</a></h2>
+                </article>
+            </section>
+            """;
+
+        var portal = new BezrealitkyCzAdsPortal(WatchedUrl);
+        var xpathMethod = typeof(BezrealitkyCzAdsPortal).GetMethod("GetPathToAdsElements", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var xpath = (string)xpathMethod.Invoke(portal, null)!;
+
+        var document = new HtmlDocument();
+        document.LoadHtml(pageHtml);
+        var nodes = document.DocumentNode.SelectNodes(xpath);
+
+        Assert.NotNull(nodes);
+        var node = Assert.Single(nodes);
+        var post = Parse(portal, node.OuterHtml);
+        AssertPost(post, "Bezrealitky.cz", "Prodej bytu Praha 10", 7_990_000m, 58m, Layout.ThreePlusKk, "https://www.bezrealitky.test/listing/10");
+    }
+
     [Fact]
     public void ParsesRepresentativeListing()
     {
