@@ -46,7 +46,9 @@
         <button class="btn btn-primary btn-sm" id="btnShowAddInstance" type="button" title="Register an existing config.ini path">+ Add</button>
       </div>
       <form class="add-instance-form hidden" id="addInstanceForm">
+        <label class="sr-only" for="newInstancePath">Path to config.ini</label>
         <input type="text" id="newInstancePath" placeholder="Path to config.ini (e.g. /app/configs/brno.ini)" required />
+        <label class="sr-only" for="newInstanceName">Display name</label>
         <input type="text" id="newInstanceName" placeholder="Display name (optional)" />
         <div class="add-instance-actions">
           <button class="btn btn-primary btn-sm" type="submit">Add Instance</button>
@@ -133,11 +135,17 @@
         <!-- TAB 2: DOWNLOADED ADS -->
         <div class="tab-panel" id="tab-ads">
           <div class="ads-toolbar">
+            <label class="sr-only" for="adsSearch">Search ads</label>
             <input type="search" id="adsSearch" placeholder="Search title, address, description…" />
+            <label class="sr-only" for="adsPortalFilter">Filter by portal</label>
             <select id="adsPortalFilter"><option value="">All portals</option></select>
+            <label class="sr-only" for="adsLayoutFilter">Filter by layout</label>
             <select id="adsLayoutFilter"><option value="">All layouts</option></select>
+            <label class="sr-only" for="adsMinPrice">Minimum price</label>
             <input type="number" id="adsMinPrice" placeholder="Min price" min="0" />
+            <label class="sr-only" for="adsMaxPrice">Maximum price</label>
             <input type="number" id="adsMaxPrice" placeholder="Max price" min="0" />
+            <label class="sr-only" for="adsSort">Sort ads</label>
             <select id="adsSort">
               <option value="newest">Newest first</option>
               <option value="priceAsc">Price: Low → High</option>
@@ -146,6 +154,7 @@
             <button class="btn btn-secondary" id="btnRefreshAds" type="button">Refresh</button>
             <button class="btn btn-secondary" id="btnAdsExportDb" type="button" title="Download the seen-ads database file">Export DB</button>
             <button class="btn btn-secondary" id="btnAdsImportDb" type="button" title="Import a seen-ads database file (.db or .json)">Import DB</button>
+            <label class="sr-only" for="importDbFileInput">Import database file</label>
             <input type="file" id="importDbFileInput" class="hidden" accept=".db,.sqlite,.sqlite3,.json" />
           </div>
           <div class="ads-meta-bar" id="adsMetaBar"></div>
@@ -171,6 +180,7 @@
         <!-- TAB 4: LIVE LOGS -->
         <div class="tab-panel" id="tab-logs">
           <div class="logs-toolbar">
+            <label class="sr-only" for="logLevelFilter">Filter log level</label>
             <select id="logLevelFilter">
               <option value="ALL">All levels</option>
               <option value="DEBUG">DEBUG</option>
@@ -178,6 +188,7 @@
               <option value="WARN">WARN</option>
               <option value="ERROR">ERROR / FATAL</option>
             </select>
+            <label class="sr-only" for="logSearch">Filter log output</label>
             <input type="search" id="logSearch" placeholder="Filter log output…" />
             <span class="muted log-count" id="logCount">0 lines</span>
             <label class="checkbox-inline">

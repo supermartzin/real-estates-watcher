@@ -182,15 +182,20 @@ function parsePlainTextFile(filePath) {
   return items;
 }
 
+const HTML_ENTITIES = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  '#39': "'"
+};
+
 function decodeHtmlEntities(str) {
   return String(str ?? '')
-    .replaceAll('&nbsp;', ' ')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replaceAll('&amp;', '&')
+    .replace(/&(nbsp|amp|lt|gt|quot|#39|#(\d+));/g, (_, name, num) =>
+      num ? String.fromCharCode(Number(num)) : HTML_ENTITIES[name]
+    )
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -454,8 +459,8 @@ export function readAdsForInstance(config, watcherCwd, query = {}) {
     error = err.message;
   }
 
-  const portals = [...new Set(allItems.map((i) => i.adsPortalName).filter(Boolean))].sort();
-  const layouts = [...new Set(allItems.map((i) => i.layout).filter(Boolean))].sort();
+  const portals = [...new Set(allItems.map((i) => i.adsPortalName).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const layouts = [...new Set(allItems.map((i) => i.layout).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
   let filtered = allItems;
   const search = String(query.search ?? '').trim().toLowerCase();

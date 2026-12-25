@@ -168,7 +168,7 @@ function renderInstanceList() {
   container.querySelectorAll('.instance-card').forEach((card) => {
     card.addEventListener('click', (e) => {
       if (e.target.closest('.switch')) return;
-      selectInstance(card.dataset.id);
+      void selectInstance(card.dataset.id);
     });
   });
 
@@ -495,11 +495,11 @@ function renderAds() {
 
   $('btnAdsPrev')?.addEventListener('click', () => {
     state.adsPage = Math.max(1, state.adsPage - 1);
-    loadAds(false);
+    void loadAds(false);
   });
   $('btnAdsNext')?.addEventListener('click', () => {
     state.adsPage = Math.min(ads.totalPages, state.adsPage + 1);
-    loadAds(false);
+    void loadAds(false);
   });
 }
 
@@ -1591,7 +1591,7 @@ function switchTab(tabName) {
   document.querySelectorAll('.tab-panel').forEach((panel) => {
     panel.classList.toggle('active', panel.id === `tab-${tabName}`);
   });
-  loadActiveTab();
+  void loadActiveTab();
 }
 
 // ---------- SSE Connection ----------
@@ -1614,7 +1614,7 @@ function connectSse() {
     const data = JSON.parse(e.data);
     state.instances = data.instances ?? [];
     if (!state.selectedId && state.instances.length > 0) {
-      selectInstance(state.instances[0].id);
+      void selectInstance(state.instances[0].id);
     } else {
       renderInstanceList();
       renderDetailHeader();
@@ -1634,7 +1634,7 @@ function connectSse() {
   es.addEventListener('run', (e) => {
     const payload = JSON.parse(e.data);
     if (payload.instanceId === state.selectedId && state.activeTab === 'stats') {
-      loadStats();
+      void loadStats();
     }
   });
 
@@ -1824,7 +1824,7 @@ function wireEvents() {
   $('btnAdsImportDb').addEventListener('click', () => triggerImportStorageDb());
   $('importDbFileInput').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
-    if (file) handleImportStorageFile(file);
+    if (file) void handleImportStorageFile(file);
   });
 
   // Config actions
@@ -1898,4 +1898,4 @@ async function init() {
   }, 1000);
 }
 
-init();
+void init();

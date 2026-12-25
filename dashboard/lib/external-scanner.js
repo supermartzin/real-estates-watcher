@@ -123,10 +123,17 @@ function scanLinuxProc(excludePids) {
 
 function scanWindowsProcesses(excludePids) {
   return new Promise((resolve) => {
+    const psExe = path.join(
+      process.env.SystemRoot || 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe'
+    );
     const psScript =
       "Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%RealEstatesWatcher.UI.Console%'\" | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
     execFile(
-      'powershell.exe',
+      psExe,
       ['-NoProfile', '-NonInteractive', '-Command', psScript],
       { timeout: 4000, windowsHide: true },
       (err, stdout) => {
