@@ -71,35 +71,45 @@ Perform following steps and commands either from the [**root folder**](https://g
 
      #### * For example *Sreality.cz* Ads portal requires cookies.
 
-### 🐋 Using Docker (recommended)
+### 🐋 Using Docker / Podman (recommended)
 
-There is a `Dockerfile` and a [`docker-compose.yml`](docker-compose.yml) in the [**root**](https://github.com/supermartzin/real-estates-watcher) of the repository to build and run the application in a containerized environment.
-
-Before running the container:
-- Prepare **RealEstatesWatcher.UI.Console/config.ini** from the [template](RealEstatesWatcher.UI.Console/config.template.ini). Under `[nodejs]`, leave `path_to_node_executable=` empty (so the container uses `/usr/local/bin/node`), and set `path_to_script=./scraper/index.js` and `path_to_cookies_file=./scraper/cookies.json`.
-- If you watch a portal that requires cookies (such as *Sreality.cz*), prepare a valid JSON **cookies.json** file based on [Tools/scraper/cookies.json](Tools/scraper/cookies.json).
+There is a `Dockerfile` and a [`docker-compose.yml`](docker-compose.yml) in the [**root**](https://github.com/supermartzin/real-estates-watcher) of the repository to build and run the application (and the standalone web dashboard) in a containerized environment.
 
 Runtime configs and `cookies.json` are excluded from the Docker build context by `.dockerignore`, so they must be mounted at runtime.
 
-#### With Docker Compose
+#### With Docker / Podman Compose (multi-instance + Web Dashboard)
 
-Place `cookies.json` in the repository root (`./cookies.json`), then build and start the container:
+[`docker-compose.yml`](docker-compose.yml) runs the standalone **Web Dashboard** on port `8080`, which supervises one or more watcher instances inside the same container:
+
+1. Create an `instances/` folder in the repository root and place one `config.ini` per subfolder (or one `*.ini` file per instance), for example:
+   ```text
+   instances/
+   ├── brno-flats/
+   │   └── config.ini
+   └── prague-houses/
+       └── config.ini
+   ```
+   Under `[nodejs]`, leave `path_to_node_executable=` empty (so the container uses `/usr/local/bin/node`), and set `path_to_script=./scraper/index.js` and `path_to_cookies_file=./scraper/cookies.json`. Give each instance its own `[storage]` `path` (e.g. `/app/data/brno-flats.db`) and/or `[file]` `main_path` (e.g. `/app/output/brno-flats.txt`).
+2. If you watch a portal that requires cookies (such as *Sreality.cz*), place a valid JSON `cookies.json` in the repository root (`./cookies.json`, based on [Tools/scraper/cookies.json](Tools/scraper/cookies.json)) — or paste it directly from the dashboard UI.
+3. *(Optional)* Uncomment `DASHBOARD_USER` and `DASHBOARD_PASSWORD` in [`docker-compose.yml`](docker-compose.yml) to protect the dashboard with HTTP Basic Auth.
+4. Build and start the container:
 
 ```sh
 docker compose up -d --build
+# or with Podman:
+podman compose up -d --build
 ```
 
+5. Open **`http://localhost:8080`** to start/stop instances, view run statistics and downloaded ads, or edit configurations.
+
 Useful commands:
-- View logs: `docker compose logs -f`
-- Apply `config.ini` or `cookies.json` changes without rebuilding: `docker compose restart`
+- View container logs: `docker compose logs -f`
+- Restart container: `docker compose restart`
 - Stop and remove the container: `docker compose down`
 
-If you enable `[file]` output in `config.ini`, uncomment the `./output:/app/output` volume in [`docker-compose.yml`](docker-compose.yml) and set `main_path` / `new_posts_path` under `/app/output/`.
-If you enable `[storage]` in `config.ini`, uncomment the `./data:/app/data` volume in [`docker-compose.yml`](docker-compose.yml) and set `path` under `/app/data/` (e.g. `/app/data/ad-posts.db`).
+#### With `docker build` and `docker run` (single-instance CLI mode)
 
-#### With `docker build` and `docker run`
-
-Build the image and mount your configuration and cookies into the container (replace `/absolute/path/to/...` with the absolute paths on your host):
+The image's default `ENTRYPOINT` still runs a single watcher instance directly without the dashboard. Prepare **config.ini** and **cookies.json**, then mount them into the container (replace `/absolute/path/to/...` with the absolute paths on your host):
 
 ```sh
 docker build -t real-estates-watcher:latest .
@@ -110,6 +120,50 @@ docker run -d \
 ```
 
 If you enable file output or persistent storage, set their paths to a writable directory or mounted volume.
+
+---
+
+## 🖥️ Web Dashboard
+
+A standalone, zero-dependency Node.js (`>= 22.12`) web dashboard lives in [`dashboard/`](dashboard/README.md) (separate from `Real Estates Watcher.slnx`) and runs alongside the watcher binary in the container or locally.
+
+### What you can do from the dashboard
+- **Control instances**: Turn individual instances ON/OFF (graceful `exit` shutdown via stdin), restart, or Start/Stop All. Running state is persisted across container restarts.
+- **Hybrid instance discovery**:
+  - Automatically loads `instances/*/config.ini` and `instances/*.ini` from `INSTANCES_DIR`.
+  - Accepts arbitrary existing config paths via `--config` / `-c` CLI args, the `INSTANCE_CONFIGS` env var, or the **+ Add** button in the sidebar.
+  - Detects externally started `RealEstatesWatcher.UI.Console` processes by reading their `--config` argument, allowing you to inspect them or **Adopt** them under dashboard control.
+- **Run statistics & schedule**: Tracks initial and periodic runs from live NLog output, per-portal downloaded ad counts, errors, and live **Last Run / Next Run** countdowns.
+- **Downloaded ads**: Browse, search, filter, and sort downloaded ads from `[storage]` (`Sqlite` or `Json`) with fallback to `[file]` (`PlainText` / `Html`).
+- **Configuration & data management**: Edit `config.ini` with real-time validation, bulk-add portal URLs, edit/paste `cookies.json` directly, export `config-<instance>.ini` (SMTP password redacted), and **Export / Import** the seen-ads database (`ad-posts-<instance>.db` / `.json`) or **Export & Stop**.
+- **Live logs & theme**: Colorized real-time log console over SSE and a switchable Dark / Light theme.
+
+### Running the dashboard locally (without Docker)
+
+```sh
+PORT=8080 \
+WATCHER_BIN=dotnet \
+WATCHER_ARGS_PREFIX="RealEstatesWatcher.UI.Console/bin/Release/net10.0/RealEstatesWatcher.UI.Console.dll" \
+WATCHER_CWD="RealEstatesWatcher.UI.Console/bin/Release/net10.0" \
+INSTANCES_DIR="./instances" \
+DASHBOARD_DATA_DIR="./dashboard-data" \
+node dashboard/server.js --config "RealEstatesWatcher.UI.Console/config.ini"
+```
+
+### Key environment variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `8080` | Dashboard HTTP port |
+| `WATCHER_BIN` | `/app/RealEstatesWatcher.UI.Console` | Path to the watcher executable (or `dotnet`) |
+| `WATCHER_ARGS_PREFIX` | *(empty)* | Optional args prepended before `--config` (e.g. DLL path when using `dotnet`) |
+| `WATCHER_CWD` | `/app` | Working directory for spawned watcher instances & relative path resolution |
+| `INSTANCES_DIR` | `/app/instances` | Folder scanned for `*/config.ini` and `*.ini` |
+| `INSTANCE_CONFIGS` | *(empty)* | Optional comma/newline-separated list of extra config paths (`[name=]/path/to/config.ini`) |
+| `DASHBOARD_DATA_DIR` | `/app/dashboard-data` | Folder for persisted run history, registered instances, and auto-start state |
+| `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | *(unset)* | Set both to enable HTTP Basic Auth |
+
+See [`dashboard/README.md`](dashboard/README.md) for full details and running dashboard tests (`node --test dashboard/test/*.test.js`).
 
 ## 📝 Configuration
 
