@@ -1,4 +1,4 @@
-name: Build and publish .NET 10
+name: Build and publish .NET 11
 
 on:
   push:
