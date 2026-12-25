@@ -4,10 +4,28 @@ services:
     image: real-estates-watcher:latest
     container_name: real-estates-watcher
     restart: unless-stopped
+    entrypoint: ["node", "/app/dashboard/server.js"]
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      WATCHER_BIN: "/app/RealEstatesWatcher.UI.Console"
+      WATCHER_CWD: "/app"
+      INSTANCES_DIR: "/app/instances"
+      DASHBOARD_DATA_DIR: "/app/dashboard-data"
+      # Optional: comma-separated list of extra config.ini paths (supports optional name=/path/to/config.ini)
+      # INSTANCE_CONFIGS: "/app/configs/brno.ini,prague=/app/configs/prague.ini"
+      # Optional: enable HTTP Basic Auth by setting both variables
+      # DASHBOARD_USER: "admin"
+      # DASHBOARD_PASSWORD: "change-me"
     volumes:
-      - ./RealEstatesWatcher.UI.Console/config.ini:/app/config.ini:ro
-      - ./cookies.json:/app/scraper/cookies.json:ro
-      # Optional: enable [file] output in config.ini (e.g. main_path=/app/output/all.txt)
-      # - ./output:/app/output
-      # Optional: persist seen ads across container restarts when [storage] is enabled (e.g. path=/app/data/ad-posts.db)
-      # - ./data:/app/data
+      # Put one config.ini per subfolder (e.g. ./instances/brno/config.ini)
+      # or one *.ini file per instance (e.g. ./instances/brno.ini).
+      # Mounted read-write so you can edit configs from the dashboard UI.
+      - ./instances:/app/instances
+      - ./dashboard-data:/app/dashboard-data
+      - ./cookies.json:/app/scraper/cookies.json
+      # Persist seen ads when [storage] is enabled (e.g. path=/app/data/brno.db)
+      - ./data:/app/data
+      # Save file output when [file] is enabled (e.g. main_path=/app/output/brno.txt)
+      - ./output:/app/output

@@ -357,3 +357,8 @@ MigrationBackup/
 RealEstatesWatcher.UI.Console/config.ini
 /.configs
 /docs/superpowers/
+/instances/
+/dashboard-data/
+/data/
+/output/
+/cookies.json
