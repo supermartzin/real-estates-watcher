@@ -81,7 +81,7 @@ Runtime configs and `cookies.json` are excluded from the Docker build context by
 
 [`docker-compose.yml`](docker-compose.yml) runs the standalone **Web Dashboard** on port `8080`, which supervises one or more watcher instances inside the same container:
 
-1. Create an `instances/` folder in the repository root and place one `config.ini` per subfolder (or one `*.ini` file per instance), for example:
+1. *(Optional)* Create an `instances/` folder in the repository root and place one `config.ini` per subfolder (or one `*.ini` file per instance), for example:
    ```text
    instances/
    ├── brno-flats/
@@ -89,7 +89,7 @@ Runtime configs and `cookies.json` are excluded from the Docker build context by
    └── prague-houses/
        └── config.ini
    ```
-   Under `[nodejs]`, leave `path_to_node_executable=` empty (so the container uses `/usr/local/bin/node`), and set `path_to_script=./scraper/index.js` and `path_to_cookies_file=./scraper/cookies.json`. Give each instance its own `[storage]` `path` (e.g. `/app/data/brno-flats.db`) and/or `[file]` `main_path` (e.g. `/app/output/brno-flats.txt`).
+   You can also skip creating files manually and click **+ Create New Instance** or **Import .ini File** directly from the dashboard after starting the container. Under `[nodejs]`, leave `path_to_node_executable=` empty (so the container uses `/usr/local/bin/node`), and set `path_to_script=./scraper/index.js` and `path_to_cookies_file=./scraper/cookies.json`. Give each instance its own `[storage]` `path` (e.g. `/app/data/brno-flats.db`) and/or `[file]` `main_path` (e.g. `/app/output/brno-flats.txt`).
 2. If you watch a portal that requires cookies (such as *Sreality.cz*), place a valid JSON `cookies.json` in the repository root (`./cookies.json`, based on [Tools/scraper/cookies.json](Tools/scraper/cookies.json)) — or paste it directly from the dashboard UI.
 3. *(Optional)* Uncomment `DASHBOARD_USER` and `DASHBOARD_PASSWORD` in [`docker-compose.yml`](docker-compose.yml) to protect the dashboard with HTTP Basic Auth.
 4. Build and start the container:
@@ -129,9 +129,10 @@ A standalone, zero-dependency Node.js (`>= 22.12`) web dashboard lives in [`dash
 
 ### What you can do from the dashboard
 - **Control instances**: Turn individual instances ON/OFF (graceful `exit` shutdown via stdin), restart, or Start/Stop All. Running state is persisted across container restarts.
-- **Hybrid instance discovery**:
+- **Hybrid instance discovery & creation**:
+  - Create brand-new instances or **import `.ini` files** directly from the dashboard UI (**+ Add** or empty welcome screen) — no manual file copying required.
   - Automatically loads `instances/*/config.ini` and `instances/*.ini` from `INSTANCES_DIR`.
-  - Accepts arbitrary existing config paths via `--config` / `-c` CLI args, the `INSTANCE_CONFIGS` env var, or the **+ Add** button in the sidebar.
+  - Accepts arbitrary existing config paths via `--config` / `-c` CLI args, the `INSTANCE_CONFIGS` env var, or the **Link Path** option under **+ Add**.
   - Detects externally started `RealEstatesWatcher.UI.Console` processes by reading their `--config` argument, allowing you to inspect them or **Adopt** them under dashboard control.
 - **Run statistics & schedule**: Tracks initial and periodic runs from live NLog output, per-portal downloaded ad counts, errors, and live **Last Run / Next Run** countdowns.
 - **Downloaded ads**: Browse, search, filter, and sort downloaded ads from `[storage]` (`Sqlite` or `Json`) with fallback to `[file]` (`PlainText` / `Html`).
